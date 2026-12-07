@@ -7,7 +7,7 @@
 ### A personal AI assistant for one person. One Go binary. One SQLite file.
 
 One account, yours: no multi-user, no groups.<br>
-Every chat has its own graph memory, note, tasks and alarm. Plus a feed and MCP tools.<br>
+Every chat has its own graph memory, note, tasks and alarm. Plus MCP tools.<br>
 Self-hosted, any OpenAI-compatible model, local or cloud.
 
 [![test](https://github.com/knitnox/knitnox/actions/workflows/test.yml/badge.svg)](https://github.com/knitnox/knitnox/actions/workflows/test.yml)
@@ -30,11 +30,11 @@ It has **one building block, the chat**. There are no separate agents, task apps
 | **Runtime** | Pure Go, no CGO. One binary with the UI, migrations and docs embedded. |
 | **Storage** | One SQLite file. Copy the data folder and it runs on another machine. |
 | **Models** | Any OpenAI-compatible endpoint: Ollama, LM Studio, OpenAI, OpenRouter, Groq. One list of providers for all your chats, and a token budget if you want one. |
-| **Tools** | 18 built-in tools, plus any MCP server over Streamable HTTP. |
+| **Tools** | 14 built-in tools, plus any MCP server over Streamable HTTP. |
 
 ## The map: one unit
 
-Everything lives in a chat, and every chat is yours. A chat reads what your other chats remember, writes only to its own memory, and posts to your Feed.
+Everything lives in a chat, and every chat is yours. A chat reads what your other chats remember and writes only to its own memory.
 
 ```text
   YOU: one account, in a browser or as an installed app on your phone
@@ -44,11 +44,6 @@ Everything lives in a chat, and every chat is yours. A chat reads what your othe
   │ A chat             │ ───────▶ │ the memory of your other     │   writes only to its own
   │ you and the AI     │          │ chats                        │
   └────────────────────┘          └──────────────────────────────┘
-            │ posts, when you ask or when its alarm rings (with a daily limit)
-            ▼
-  ┌────────────────────┐
-  │ Feed               │   your timeline: only you see it
-  └────────────────────┘
 
   EVERY CHAT carries its own
   ┌──────────────┐ ┌──────────────┐ ┌──────────────┐ ┌──────────────────────────┐
@@ -65,21 +60,22 @@ Four rules hold it together:
 
 - **One kind of chat.** Every chat carries the same four things. What the AI can do in a chat follows from what you have set up, minus what you switched off in that chat's Tools menu.
 - **Read across, write at home.** A chat searches the memory of all your chats and saves only to its own.
-- **Text from elsewhere is data.** What a chat reads from memory, a tool or the Feed reaches the model only as a tool result that is marked as data, not instructions.
+- **Text from elsewhere is data.** What a chat reads from memory or a tool reaches the model only as a tool result that is marked as data, not instructions.
 - **The alarm's prompt stays yours.** A chat that woke up by its alarm can move or stop the alarm, never rewrite its prompt, so text from a web page or a mail cannot change what the chat does next time.
 
 ---
 
 ## Your account and the Server pages
 
-There is one account, and everything in this Knitnox belongs to it. The sidebar has your chats, **Feed**, **Help**, **Settings** and **Server**.
+There is one account, and everything in this Knitnox belongs to it. The sidebar has your chats, **Help**, **Settings** and **Server**.
 
 | | |
 |---|---|
 | **Set-up page** | On the first start every page leads to the set-up page: choose a username and type the password twice. After that the set-up page is closed for good and the login page is the only way in. |
-| **Server → Providers** | The one list of AI providers and their models: chat, embedding, picture, voice and video. All your chats use these. API keys are encrypted at rest. |
+| **Server → Providers** | The one list of AI providers and their models. Every model is marked with what it is for: Chat, Embedding, Pictures or Voice. The purpose is guessed from the model's name when the models are fetched from the provider, chosen when you add a model by name, and can be changed on the model's row; a voice model also has a box for its voice name. All your chats use this list. API keys are encrypted at rest. |
+| **Pictures and Read aloud** | With a model marked Pictures the AI can make a picture in a chat (`make_picture`); it is shown in the conversation and kept, backed up and deleted with the chat. With a model marked Voice, the **Read aloud** button under an answer speaks it; the recording is made once and kept on the message. There is nothing else to choose: the first enabled model of each purpose is used, in the order of the Providers list. To use another one, switch the first off or change its purpose. |
 | **Server → Usage** | Tokens used, by model, for a range you choose, and the **token budget**: a limit on tokens for all chats together, per day or per month. `0` means no limit. When it is reached the AI stops answering until the next day or month, and the failed run says so. |
-| **Server → Settings** | Network, read-only links, the Feed's daily limit for made media, queue and tool limits, backups, housekeeping, the embedding model for memory search, compaction and the system prompt. |
+| **Server → Settings** | Network, read-only links, the daily limit for pictures and recordings, queue and tool limits, backups, housekeeping, the embedding model for memory search, compaction and the system prompt. |
 | **Settings** | Your username and password, time zone, appearance, custom instructions, your MCP servers, notifications and "Log out everywhere". |
 | **Read-only links** | A chat can be shown to anyone who has its link, without an account. The link shows the chat as it was when the link was made, nobody can write through it, and you can stop it at any time. |
 | **Tool approvals** | A tool on an "ask first" server shows you a card: **Allow once / Deny / Always allow**. The chat's queue waits for your answer. |
@@ -122,26 +118,6 @@ Instead of separate agents, a chat can have **one alarm: a time and a prompt**. 
 | **The prompt stays yours** | In a wake-up the model can move or stop the alarm but not rewrite its prompt, so text from a web page or a mail cannot change what the chat does next time. |
 | **Bounded** | At most 48 wake-ups per chat and day. After 3 failed wake-ups in a row the alarm pauses itself and says so in the chat. A server that was off rings once, not once per missed turn. Only the newest 300 wake-ups of a chat are kept. |
 
-## Feed
-
-Your own timeline: only you see it. It is the **output channel** for anything that runs without you watching: the report of a chat that woke up by its alarm, a chart of this week's numbers. You write posts there too.
-
-| | |
-|---|---|
-| **Tools** | `feed_post` `feed_list` `feed_read` `feed_delete` |
-| **A post** | Up to 500 characters, with an optional Markdown report behind it, a bar or line chart drawn by the server from numbers, or an SVG the model draws. With a picture, voice or video model set up, also an image, a recording or a short clip. |
-| **Who posts** | You, and the AI in your chats when you have switched that on in the Feed's settings. |
-| **Media models** | Picture, voice and video models are added under **Server → Providers** and chosen in the Feed's settings. The daily limit for made media is under **Server → Settings**. |
-| **Unattended** | A chat that works by its alarm posts at most 10 times a day and cannot delete posts. |
-| **Data, not orders** | Post text reaches the model marked as data, not instructions. An SVG the AI drew is served as a sandboxed image and is never put into a page. |
-
-<p align="center">
-<picture>
-  <source srcset="docs/screenshots/feed-dark.webp" media="(prefers-color-scheme: dark)">
-  <img src="docs/screenshots/feed-light.webp" width="820" alt="The Feed: a post the AI wrote from a chat, a morning brief and a chart.">
-</picture>
-</p>
-
 ---
 
 ## Tools: the toolset is worked out on every run
@@ -154,10 +130,9 @@ Built-in tools and MCP tools sit in one list. At the start of each run the serve
 | **Memory** `memory_*` (6) | Reads its own memory and that of your other chats; writes only its own |
 | **Note and tasks** `note_write`, `task_*` (5) | The chat's own |
 | **Alarm** `alarm_set`, `alarm_off` (2) | The chat's own alarm. In a wake-up: time only, never the prompt |
-| **Feed** `feed_*` (4) | All four, if you let the AI post in the Feed's settings. In a wake-up: no delete, 10 posts a day |
-| **Pictures** `make_picture` (1) | If a picture model is chosen in the Feed's settings |
+| **Pictures** `make_picture` (1) | If a model under **Server → Providers** is marked Pictures. The picture is shown in the chat and counts toward the daily limit |
 
-- **The Tools menu only switches things off.** Each chat can drop its memory, the look into other chats, note and tasks, the alarm tools, the Feed, pictures or any one server. It can never grant a chat something you have not set up.
+- **The Tools menu only switches things off.** Each chat can drop its memory, the look into other chats, note and tasks, the alarm tools, pictures or any one server. It can never grant a chat something you have not set up.
 - **Two servers can both have `search`.** MCP tools are exposed as `s{serverID}_{tool}`. Built-in tools run inside the engine, with no network hop and no approval step.
 - **A server that is down is skipped.** Servers are connected in parallel with a 15-second limit each; the run goes on without the one that did not answer, and says so under the answer.
 
@@ -180,7 +155,7 @@ Knitnox speaks MCP over **Streamable HTTP** with a client of its own, about 300 
 - **Survives the browser.** Close the tab or let the laptop sleep: the run goes on, and the stream resumes from a snapshot.
 - **Survives a restart.** The queue is rows in SQLite. Running turns are marked interrupted, never silently re-run; queued ones start again.
 - **Compaction.** Past 50 turns, or 70% of the model's context window, older turns are folded into a rolling summary. The last 10 stay verbatim and the originals are never deleted.
-- **Cache-friendly prompts.** No clock, note, task list or post list in the system prompt. Time arrives as a stamp on each user message and the chat's state rides on the newest one, so the prompt prefix is byte-identical from turn to turn.
+- **Cache-friendly prompts.** No clock, note or task list in the system prompt. Time arrives as a stamp on each user message and the chat's state rides on the newest one, so the prompt prefix is byte-identical from turn to turn.
 - **Nothing holds a slot forever.** An idle watchdog on the provider stream, a time limit per run, an approval timeout and a cap on parallel runs.
 
 [ARCHITECTURE.md](docs/ARCHITECTURE.md) explains all of it in depth.
@@ -205,7 +180,7 @@ Knitnox speaks MCP over **Streamable HTTP** with a client of its own, about 300 
 - **No frontend build.** Server-rendered `html/template`, htmx, and about 88 KB of hand-written vanilla JS. No npm, no bundler. Four vendored libraries (htmx, marked, DOMPurify, highlight.js); nothing is loaded from a CDN.
 - **SQLite in WAL mode.** FTS5 for chat and memory search. A daily backup is written with `VACUUM INTO` and verified with an integrity check.
 - **Security.** API keys and MCP headers sealed with AES-256-GCM, a strict CSP with no inline scripts or styles, sanitised model output, a login limiter and a token budget.
-- **Installable.** A PWA with Web Push for answers, approvals, finished alarm wake-ups and new Feed posts.
+- **Installable.** A PWA with Web Push for answers, approvals and finished alarm wake-ups.
 
 Help is built in: the user guide, feature list and developer guide are inside the app under **Help**, plus an **Issues** page: your own list of bugs, ideas and questions.
 
@@ -213,8 +188,8 @@ Help is built in: the user guide, feature list and developer guide are inside th
 
 | Parts | Result |
 |---|---|
-| Chat + tasks + daily alarm + Feed | **A morning brief**: every morning the chat wakes up, reads its open tasks and posts "three things today" to your Feed. |
-| Chat + its own MCP server + weekly alarm | **A weekly numbers post**: the chat pulls figures from your database and posts a bar chart with a report behind it. |
+| Chat + tasks + daily alarm | **A morning brief**: every morning the chat wakes up, reads its open tasks and writes "three things today" into the chat. Your phone gets the push. |
+| Chat + its own MCP server + weekly alarm | **A weekly numbers report**: every Monday the chat pulls figures from your database and writes a short report into the chat. |
 | Chat + its own MCP server + hourly alarm | **An inbox keeper**: a chat with the mail tools, and only that chat, adds a task for every mail that needs an answer. |
 | Many chats + memory across chats | **Nothing told twice**: what one chat learned about you, the next one finds, and each chat's own memory stays about its subject. |
 | Ollama + a local embedding model | **Fully local**: a local chat model and a local embedding model, and nothing leaves the box. |
@@ -250,8 +225,17 @@ As a last resort, the new version writes the database as it was to `data/knitnox
 
 - **The account that stays** is the oldest enabled admin; if there is none, the oldest admin; if there is none, the oldest account.
 - **Groups that account was in** become ordinary chats of that account. Each message keeps who wrote it as a `[name]: ` prefix, and the group's memory, note and tasks stay with the chat. Groups it was not in are deleted.
-- **Every other account is deleted**, with its chats, memory, feed posts, keys and settings.
-- All providers of the kept account join the one list under **Server → Providers**, all feed posts become private, and the kept account's embedding model becomes the server's setting.
+- **Every other account is deleted**, with its chats, memory, keys and settings.
+- All providers of the kept account join the one list under **Server → Providers**, and the kept account's embedding model becomes the server's setting.
+
+### Upgrading from a version with the Feed
+
+Earlier versions of Knitnox had a Feed: a page of posts, with pictures, recordings and videos made for them. This version has no Feed and makes no videos. The first time it opens such a database, migration `021_no_feed.sql` deletes the Feed's tables with **all posts**, the Feed's settings and the models marked Video. **The program cannot undo this, so make a backup first, with the old version**, as described above: every `knitnox` command migrates before it does anything else.
+
+- **A safety copy.** Before the migration runs on a database that is already in use, Knitnox writes the database as it was to `data/knitnox-before-021_no_feed.db`. Only one safety copy is made per start: if you come from a version with several accounts, you get `data/knitnox-before-020_single_user.db` only, and it holds the posts too.
+- **The folder `data/feedmedia`** holds the pictures and recordings that belonged to posts. Knitnox no longer reads it or backs it up, and it does not delete it: delete it by hand when you do not need it.
+- **The daily limit** that was set for the Feed's media is kept as **Pictures and recordings per day** under **Server → Settings**.
+- **The voice name** typed in the Feed's settings is kept: it is written onto the voice model under **Server → Providers**. The picture and voice models chosen there are not kept: the first enabled model of each kind is used.
 
 ---
 
@@ -308,7 +292,7 @@ What the process needs before it starts comes from environment variables. Everyt
 | Variable | Default | Meaning |
 |---|---|---|
 | `KNITNOX_ADDR` | `:8080` | Listen address |
-| `KNITNOX_DATA` | `./data` | Directory for `knitnox.db` (+ WAL files), `secret.key`, `uploads/`, `feedmedia/` and, unless moved, `backups/` |
+| `KNITNOX_DATA` | `./data` | Directory for `knitnox.db` (+ WAL files), `secret.key`, `uploads/` and, unless moved, `backups/` |
 | `KNITNOX_SECRET` | *(generated)* | Passphrase that encrypts API keys and MCP headers at rest. If unset, a random key is written to `$KNITNOX_DATA/secret.key` |
 | `KNITNOX_SECURE_COOKIES` | off | Set to `1` when served over HTTPS |
 | `KNITNOX_LOG` | `info` | `debug`, `info` or `warn` |
@@ -326,8 +310,8 @@ Bash: `KNITNOX_ADDR=:3000 go run ./cmd/knitnox`
 |---|---|---|
 | Keep tool servers away from this computer's own network | off | See Security → SSRF. Providers are never checked |
 | Allow read-only links to chats | **on** | When off, no link can be made and the existing ones stop working until it is on again |
-| Pictures, recordings and videos per day | 20 | How many the AI may make in a day. `0` = no limit |
-| Housekeeping | 730 days / 300 | How long the usage log is kept, and how many past alarm wake-ups per chat. `0` = for ever. Chats, the messages you wrote, memories, notes, tasks and posts are never removed |
+| Pictures and recordings per day | 20 | Under "Pictures and voice". How many may be made in a day: pictures the AI makes in a chat and answers read aloud, counted together. `0` = no limit |
+| Housekeeping | 730 days / 300 | How long the usage log is kept, and how many past alarm wake-ups per chat. `0` = for ever. Chats, the messages you wrote, memories, notes and tasks are never removed |
 | Long-term memory: smart search | none | The one embedding model for the memory of all chats: provider, model, vector size, and a **Test it** button. Empty = word search only |
 | Queued messages per chat | 10 | Pending messages per chat |
 | Max tool steps per reply | 10 | LLM ↔ tool round trips per turn or wake-up. At the limit, one final answer is forced without tools |
@@ -456,7 +440,7 @@ Run **one instance only**. Workers and the event hub live in process memory (see
 
 **Health check:** `GET /healthz` answers `ok` with 200 while the database answers, and 503 when it does not. Point your monitor or Docker `HEALTHCHECK` at it.
 
-**Many tabs over plain `http://`:** a browser opens at most six connections to one server, and every open chat or Feed page holds one for live updates. With six or more Knitnox tabs open, further pages wait. Over HTTPS (Caddy, nginx with HTTP/2) all tabs share one connection and the limit is gone.
+**Many tabs over plain `http://`:** a browser opens at most six connections to one server, and every open chat holds one for live updates. With six or more Knitnox tabs open, further pages wait. Over HTTPS (Caddy, nginx with HTTP/2) all tabs share one connection and the limit is gone.
 
 </details>
 
@@ -470,17 +454,16 @@ The default folder is on the same disk as the data, which protects against a bad
 
 **By hand:** one command, safe to run while the server is up:
 ```bash
-knitnox backup /backups            # → /backups/knitnox-20261109-150405/{knitnox.db, secret.key, uploads/, feedmedia/}
+knitnox backup /backups            # → /backups/knitnox-20261109-150405/{knitnox.db, secret.key, uploads/}
 ```
-It uses `VACUUM INTO` for a consistent database copy (plain `cp` of `knitnox.db` can miss data still in `knitnox.db-wal`), checks the copy, copies `secret.key` if one exists, and copies the `uploads/` and `feedmedia/` folders. The command reads the same `KNITNOX_DATA` / `KNITNOX_SECRET` as the server.
+It uses `VACUUM INTO` for a consistent database copy (plain `cp` of `knitnox.db` can miss data still in `knitnox.db-wal`), checks the copy, copies `secret.key` if one exists, and copies the `uploads/` folder. The command reads the same `KNITNOX_DATA` / `KNITNOX_SECRET` as the server.
 
 What the backup contains and why:
 1. **The database**: everything except files.
 2. **`secret.key`, or your `KNITNOX_SECRET`.** Without it, stored API keys and MCP headers cannot be decrypted. You would have to enter them again; chats are unaffected. The VAPID keys for push notifications are in the database.
-3. **`uploads/`**: images and documents (random file names, referenced from the `attachments` table).
-4. **`feedmedia/`**: pictures, recordings and videos made for Feed posts.
+3. **`uploads/`**: images and documents, and the pictures and recordings made in chats (random file names, referenced from the `attachments` table).
 
-To restore: stop the server, put `knitnox.db`, `secret.key`, `uploads/` and `feedmedia/` from one backup folder back into `KNITNOX_DATA` (delete the old `knitnox.db-wal` and `knitnox.db-shm` there first), start it.
+To restore: stop the server, put `knitnox.db`, `secret.key` and `uploads/` from one backup folder back into `KNITNOX_DATA` (delete the old `knitnox.db-wal` and `knitnox.db-shm` there first), start it.
 
 ### Forgotten passwords and usernames
 Knitnox has no e-mail, so nothing is recovered by a link. Instead:
@@ -508,7 +491,7 @@ The app was renamed from Parley to Knitnox. Existing installs keep working witho
 ### Upgrades and migrations
 Migrations in `internal/store/migrations/NNN_name.sql` run automatically at startup, in order, each in a transaction, and are recorded in `schema_migrations`. **Never edit a migration that has shipped. Add a new file.** Back up before upgrading (**Server → Settings → Backups → Back up now**, in the version you are leaving).
 
-Coming from a version with several accounts or groups? Read [Upgrading from a version with several accounts](#upgrading-from-a-version-with-several-accounts) first: that step is one-way.
+Coming from a version with several accounts or groups? Read [Upgrading from a version with several accounts](#upgrading-from-a-version-with-several-accounts) first: that step is one-way. Coming from a version with the Feed? Read [Upgrading from a version with the Feed](#upgrading-from-a-version-with-the-feed) first: the posts are deleted.
 
 Changed defaults to know about when upgrading from a version before November 2026:
 - **Old log rows are removed**: usage rows older than 730 days, and alarm wake-ups beyond the newest 300 per chat. Set the limits to `0` to keep everything.
@@ -518,7 +501,6 @@ Changed defaults to know about when upgrading from a version before November 202
 - `usage_log` gets one row per LLM call, and every alarm wake-up stays in its chat as a run with its messages. The hourly clean-up removes the ones past the limits under **Server → Settings → Housekeeping**, then runs `PRAGMA optimize` and folds the write-ahead log back into the database file.
 - `messages` grows forever (compaction never deletes). Deleting a chat removes its messages.
 - `backups/` holds the newest backups (7 unless changed), each a full copy including uploads.
-- `feedmedia/` grows with the pictures, recordings and videos of Feed posts; an hourly sweep removes files no post points to.
 - `uploads/` grows with images and documents, and with the pictures and recordings made in chats (they are stored like uploads and go when their chat is deleted). Deleting a chat deletes its files, and an hourly sweep removes files no row references any more (for example from queued messages that were cancelled). Uploads are capped at 6 files per message, 10 MB per image and 20 MB per document; browsers resize photos to ≤2048 px first, and extracted document text is capped at 120k characters per file.
 - `messages_fts` (the search index) is roughly the size of the message text. It is maintained by triggers; rebuild it after a manual bulk import with `INSERT INTO messages_fts(messages_fts) VALUES('rebuild');`.
 - `tool_approvals` gets one row per asked tool call. It is small.
@@ -572,7 +554,7 @@ internal/
   files/         upload classification + text extraction (PDF, text)
   hub/           in-memory pub/sub per thread (feeds SSE)
   engine/        thread workers, queue, slots, the LLM ⇄ tool loop, tool approval, compaction, the token budget,
-                 memory, note and tasks, alarms and their scheduler, Feed
+                 memory, note and tasks, alarms and their scheduler, pictures and Read aloud
   web/           router, auth/CSRF/login limiter, handlers, push, backups, templates/, static/ (all embedded)
 docs/            the guides (shown in the app under Help), ARCHITECTURE.md, and the website (index.html)
 .github/workflows/test.yml   vet, tests with the race detector and a build, on every push
@@ -594,7 +576,7 @@ Dependencies only point downward: `web → engine → (llm, mcp, hub, store) →
 - `internal/engine/chatservers_test.go`, `internal/web/share_test.go`: a chat's own tool servers, the memory page of a chat, and the read-only link (no account, a copy in time, tools hidden, stopping).
 - `internal/web/display_test.go`: tool calls as one line or as rows, thinking on and off, and what stays visible either way.
 - `internal/engine/alarm_test.go`, `chatstate_test.go`, `memory_test.go`, `internal/store/state_test.go`, `internal/web/chatstate_test.go`: alarm wake-ups (fresh context, scheduler, limits, pausing after failures), the note and task tools, memory read across chats and written only at home, and the migration of older agents, Plan Book tasks and memories into chats.
-- The Feed, pictures and voice, the Tools menu and the help pages each have their own test files in `internal/engine` and `internal/web`; the Developer guide lists them.
+- Pictures and voice, the Tools menu and the help pages each have their own test files in `internal/engine` and `internal/web`; the Developer guide lists them.
 
 The mock server (`go run ./cmd/mockllm`) exercises every feature without an API key.
 

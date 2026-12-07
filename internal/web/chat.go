@@ -354,7 +354,7 @@ type approvalView struct {
 func (s *Server) viewMessages(t *store.Thread, u *store.User, msgs []store.Message, newest bool) map[string]any {
 	var userMsgIDs []int64 // every message that can carry files: uploads on the owner's, made pictures and recordings on the AI's
 	var latest int64
-	_, canSpeak := s.eng.CanMakeInChat(u.ID)
+	_, canSpeak := s.eng.CanMakeInChat()
 	for _, m := range msgs {
 		if m.Role != "tool" {
 			userMsgIDs = append(userMsgIDs, m.ID)
@@ -703,7 +703,7 @@ func (s *Server) speakMessage(w http.ResponseWriter, r *http.Request) {
 	a, err := s.eng.SpeakMessage(r.Context(), currentUser(r).ID, msg)
 	switch {
 	case errors.Is(err, store.ErrNoMediaModel):
-		http.Error(w, "No voice model is set up. Choose one under Feed → More settings → Pictures, voice and video.", http.StatusBadRequest)
+		http.Error(w, "No voice model is set up. Add one under Server → Providers and mark it as Voice.", http.StatusBadRequest)
 		return
 	case errors.Is(err, engine.ErrSpeaking):
 		http.Error(w, "This answer is already being read. It will be ready in a moment.", http.StatusConflict)

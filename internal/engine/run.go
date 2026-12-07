@@ -27,9 +27,6 @@ type turnCtx struct {
 	memoryWide  bool           // the run may also read the memory of the other chats
 	stateOn     bool           // the run has the chat's note and task tools (chatstate.go)
 	alarmOn     bool           // the run may set the chat's alarm
-	feedOn      bool           // this run may post to the feed
-	feedDaily   int            // posts per day (alarm wake-ups only; 0 = no limit)
-	feedMedia   string         // what else a post can carry here, in a sentence ("" = nothing)
 	pictureOn   bool           // the make_picture tool is offered
 	callMsgID   int64          // the AI message whose tool calls are being run (pictures are linked to it)
 }
@@ -87,9 +84,6 @@ func (e *Engine) execute(ctx context.Context, run *store.Run) (int, error) {
 		if tc.alarmOn {
 			msgs[0].Content += alarmNote
 		}
-	}
-	if tc.feedOn {
-		msgs[0].Content += feedNote(tc.alarm, tc.feedDaily, tc.feedMedia)
 	}
 	if tc.pictureOn {
 		msgs[0].Content += pictureNote

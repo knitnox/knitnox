@@ -88,9 +88,9 @@ func fakeLLM(t *testing.T, delay time.Duration) (*httptest.Server, *atomic.Int32
 }
 
 // builtinTool reports whether a tool is one the engine itself offers (memory,
-// note, tasks, alarm, feed, pictures, groups), not one of a tool server.
+// note, tasks, alarm, pictures), not one of a tool server.
 func builtinTool(name string) bool {
-	for _, prefix := range []string{"memory_", "note_", "task_", "alarm_", "feed_", "group_", "make_picture"} {
+	for _, prefix := range []string{"memory_", "note_", "task_", "alarm_", "make_picture"} {
 		if strings.HasPrefix(name, prefix) {
 			return true
 		}

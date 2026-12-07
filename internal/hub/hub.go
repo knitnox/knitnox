@@ -18,14 +18,6 @@ type Hub struct {
 	subs map[int64]map[chan []byte]struct{}
 }
 
-// The feed uses the same bus. Thread ids are positive, so these keys never
-// collide with a thread: one channel for the owner's posts. FeedPublic is from
-// the time posts could be shared between accounts; nothing is sent on it now.
-const FeedPublic int64 = -1 << 62
-
-// FeedUser is the channel for new posts in one user's own feed.
-func FeedUser(userID int64) int64 { return -userID }
-
 func New() *Hub { return &Hub{subs: map[int64]map[chan []byte]struct{}{}} }
 
 // Subscribe returns a channel of JSON-encoded events and an unsubscribe func.

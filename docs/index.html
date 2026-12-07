@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Knitnox: your own AI assistant in one Go binary</title>
-<meta name="description" content="Knitnox is a self-hosted personal AI assistant for one person: one account, yours, no multi-user and no groups. It has one building block, the chat: every chat has its own graph memory, note, tasks and alarm. Plus a Feed and MCP tools. Pure Go, no CGO, one binary, one SQLite file, any OpenAI-compatible model.">
+<meta name="description" content="Knitnox is a self-hosted personal AI assistant for one person: one account, yours, no multi-user and no groups. It has one building block, the chat: every chat has its own graph memory, note, tasks and alarm. Plus MCP tools. Pure Go, no CGO, one binary, one SQLite file, any OpenAI-compatible model.">
 <meta property="og:title" content="Knitnox: your own AI assistant in one Go binary">
-<meta property="og:description" content="A personal AI assistant for one person, self-hosted. Every chat has its own graph memory, note and tasks, and can wake itself up by an alarm. Plus a Feed and MCP tools. Pure Go, no CGO, one binary, one SQLite file, any OpenAI-compatible model.">
+<meta property="og:description" content="A personal AI assistant for one person, self-hosted. Every chat has its own graph memory, note and tasks, and can wake itself up by an alarm. Plus MCP tools. Pure Go, no CGO, one binary, one SQLite file, any OpenAI-compatible model.">
 <meta property="og:image" content="screenshots/memory-light.webp">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b0b0c" media="(prefers-color-scheme: dark)">
@@ -304,7 +304,7 @@ footer a:hover { color: var(--fg); }
   <div class="wrap">
     <span class="kicker"><b>Knitnox</b> / self-hosted · open source · one account</span>
     <h1>A personal AI assistant for one person.<br><span class="soft">One Go binary. One SQLite file.</span></h1>
-    <p class="lead"><strong>One account, yours</strong>: no multi-user, no groups. There is <strong>one building block, the chat</strong>: every chat has its own graph memory, note and task list, and can wake itself up by an alarm to work while you are away. Around them, a feed and MCP tools. Each part is a set of tools the model can call, and the server decides on every run which of them it gets. Bring any OpenAI-compatible model, local or cloud, and set a token budget if you want one.</p>
+    <p class="lead"><strong>One account, yours</strong>: no multi-user, no groups. There is <strong>one building block, the chat</strong>: every chat has its own graph memory, note and task list, and can wake itself up by an alarm to work while you are away. Around them, MCP tools. Each part is a set of tools the model can call, and the server decides on every run which of them it gets. Bring any OpenAI-compatible model, local or cloud, and set a token budget if you want one.</p>
     <div class="cta">
       <a class="btn btn-solid" href="#download">Download
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
@@ -316,7 +316,7 @@ footer a:hover { color: var(--fg); }
       <div><b>RUNTIME</b><span>Pure Go, no CGO. One binary with the UI, migrations and docs embedded.</span></div>
       <div><b>STORAGE</b><span>One SQLite file. Copy the data folder and it runs on another machine.</span></div>
       <div><b>MODELS</b><span>Any OpenAI-compatible endpoint: Ollama, LM Studio, OpenAI, OpenRouter, Groq.</span></div>
-      <div><b>TOOLS</b><span>18 built-in tools, plus any MCP server over Streamable HTTP.</span></div>
+      <div><b>TOOLS</b><span>14 built-in tools, plus any MCP server over Streamable HTTP.</span></div>
     </div>
 
     <!-- A screenshot of the app goes here again (.stage > .frame, styled above) once there is one of the current pages. -->
@@ -330,10 +330,10 @@ footer a:hover { color: var(--fg); }
     <div class="head reveal">
       <span class="kicker"><b>01</b> / The map</span>
       <h2>One unit: the chat.</h2>
-      <p>Everything lives in a chat, and <strong>every chat is yours</strong>. There are no separate agents, task apps or memory pages to learn. A chat reads what your other chats remember, writes only to its own memory, and posts to your Feed. Click any box to read how it works.</p>
+      <p>Everything lives in a chat, and <strong>every chat is yours</strong>. There are no separate agents, task apps or memory pages to learn. A chat reads what your other chats remember and writes only to its own memory. Click any box to read how it works.</p>
     </div>
 
-    <div class="flow reveal" role="img" aria-label="Every chat carries its own memory, note, tasks and alarm. You, the one owner, use a chat from a browser or your phone. The chat reads the memory of your other chats, posts to your Feed and uses your tool servers. When its alarm rings, the chat works with a fresh context, and its note, tasks and memory carry over.">
+    <div class="flow reveal" role="img" aria-label="Every chat carries its own memory, note, tasks and alarm. You, the one owner, use a chat from a browser or your phone. The chat reads the memory of your other chats and uses your tool servers. When its alarm rings, the chat works with a fresh context, and its note, tasks and memory carry over.">
       <div class="lane">
         <span class="lane-name"><b>Every chat</b> carries its own, outside its messages</span>
         <div class="quad">
@@ -350,19 +350,17 @@ footer a:hover { color: var(--fg); }
           <span class="arrow" aria-hidden="true">→</span>
           <a class="node strong" href="#tools"><b>A chat</b><small>you and the AI, with your tools</small></a>
           <span class="arrow" aria-hidden="true">→</span>
-          <div class="trio">
+          <div class="duo">
             <a class="node" href="#memory"><b>Your other chats</b><small>their memory, read only</small></a>
-            <a class="node" href="#feed"><b>Feed</b><small>posts, reports, charts</small></a>
             <a class="node" href="#mcp"><b>MCP servers</b><small>yours, or only this chat's</small></a>
           </div>
         </div>
         <div class="row">
           <a class="node strong" href="#alarm"><b>The alarm rings</b><small>the same chat, a fresh context</small></a>
           <span class="arrow" aria-hidden="true">→</span>
-          <div class="trio">
+          <div class="duo">
             <div class="node"><b>No history</b><small>only the prompt and the chat's state</small></div>
             <div class="node"><b>Note, tasks, memory</b><small>what carries over to the next wake-up</small></div>
-            <div class="node"><b>Feed</b><small>post, up to 10 a day, no delete</small></div>
           </div>
         </div>
       </div>
@@ -371,7 +369,7 @@ footer a:hover { color: var(--fg); }
     <ul class="rules reveal">
       <li><b>One kind of chat</b><p>Every chat carries the same four things. What the AI can do in a chat follows from what you have set up, minus what you switched off in that chat's Tools menu.</p></li>
       <li><b>Read across, write at home</b><p>A chat searches the memory of all your chats and saves only to its own.</p></li>
-      <li><b>Text from elsewhere is data</b><p>What a chat reads from memory, a tool or the Feed reaches the model only as a tool result that is marked as data, not instructions.</p></li>
+      <li><b>Text from elsewhere is data</b><p>What a chat reads from memory or a tool reaches the model only as a tool result that is marked as data, not instructions.</p></li>
       <li><b>The alarm's prompt stays yours</b><p>A chat that woke up by its alarm can move or stop the alarm, never rewrite its prompt, so text from a web page or a mail cannot change what the chat does next time.</p></li>
     </ul>
   </div>
@@ -383,7 +381,7 @@ footer a:hover { color: var(--fg); }
     <div class="head reveal">
       <span class="kicker"><b>02</b> / One account</span>
       <h2>One account. Everything in it is yours.</h2>
-      <p>Knitnox is for <strong>one person</strong>. There is no sign-up, no second account and no chat that somebody else writes in. The sidebar has your chats, Feed, Help, Settings and <strong>Server</strong>: the pages for what the whole install runs on.</p>
+      <p>Knitnox is for <strong>one person</strong>. There is no sign-up, no second account and no chat that somebody else writes in. The sidebar has your chats, Help, Settings and <strong>Server</strong>: the pages for what the whole install runs on.</p>
     </div>
     <div class="grid reveal">
       <div class="cell">
@@ -394,7 +392,7 @@ footer a:hover { color: var(--fg); }
       <div class="cell">
         <span class="tag">SERVER → PROVIDERS</span>
         <h3>One list of providers and models</h3>
-        <p>Add any OpenAI-compatible endpoint by base URL and key. A model is for chat, embedding, pictures, voice or video, and all your chats use the same list. Keys are encrypted at rest.</p>
+        <p>Add any OpenAI-compatible endpoint by base URL and key. Every model is marked with what it is for: Chat, Embedding, Pictures or Voice. The first enabled model marked Pictures makes pictures in a chat, and the first one marked Voice reads an answer aloud. All your chats use the same list. Keys are encrypted at rest.</p>
       </div>
       <div class="cell">
         <span class="tag">SERVER → USAGE</span>
@@ -404,7 +402,7 @@ footer a:hover { color: var(--fg); }
       <div class="cell">
         <span class="tag">SERVER → SETTINGS</span>
         <h3>Limits, backups and memory search</h3>
-        <p>The network guard, read-only links, the daily limit for made media, queue and tool limits, backups, housekeeping, the embedding model for memory search, compaction and the system prompt.</p>
+        <p>The network guard, read-only links, the daily limit for pictures and recordings, queue and tool limits, backups, housekeeping, the embedding model for memory search, compaction and the system prompt.</p>
       </div>
       <div class="cell">
         <span class="tag">READ-ONLY LINKS</span>
@@ -492,39 +490,11 @@ footer a:hover { color: var(--fg); }
   </div>
 </section>
 
-<!-- Feed -->
-<section class="sec part flip" id="feed">
-  <div class="wrap">
-    <div class="text reveal">
-      <span class="kicker"><b>05</b> / Feed</span>
-      <h2>Where the output lands.</h2>
-      <p>Your own timeline: only you see it. It is the <strong>output channel</strong> for anything that runs without you watching: the report of a chat that woke up by its alarm, a chart of this week's numbers. You write posts there too.</p>
-      <dl class="explain">
-        <div><dt>Tools</dt><dd><code>feed_post</code> <code>feed_list</code> <code>feed_read</code> <code>feed_delete</code></dd></div>
-        <div><dt>A post</dt><dd>Up to 500 characters, with an optional Markdown report behind it, a bar or line chart drawn by the server from numbers, or an SVG the model draws. With a picture, voice or video model set up, also an image, a recording or a short clip.</dd></div>
-        <div><dt>Who posts</dt><dd>You, and the AI in your chats when you have switched that on in the Feed's settings.</dd></div>
-        <div><dt>Media models</dt><dd>Picture, voice and video models are added under Server → Providers and chosen in the Feed's settings. The daily limit for made media is under Server → Settings.</dd></div>
-        <div><dt>Unattended</dt><dd>A chat that works by its alarm posts at most 10 times a day and cannot delete posts.</dd></div>
-        <div><dt>Data, not orders</dt><dd>Post text reaches the model marked as data, not instructions. An SVG the AI drew is served as a sandboxed image and is never put into a page.</dd></div>
-        <div><dt>Connects to</dt><dd>Written by you, and by your chats when you ask or when their <a href="#alarm">alarm</a> rings. New posts arrive live and as push notifications.</dd></div>
-      </dl>
-    </div>
-    <div class="side reveal">
-      <div class="shot">
-        <picture>
-          <source srcset="screenshots/feed-dark.webp" media="(prefers-color-scheme: dark)">
-          <img src="screenshots/feed-light.webp" width="2000" height="1250" alt="The Feed: a post the AI wrote from a chat, a morning brief and a chart." loading="lazy">
-        </picture>
-      </div>
-    </div>
-  </div>
-</section>
-
 <!-- Tool resolution -->
 <section class="sec tint" id="tools">
   <div class="wrap">
     <div class="head reveal">
-      <span class="kicker"><b>06</b> / Tools</span>
+      <span class="kicker"><b>05</b> / Tools</span>
       <h2>The toolset is worked out on every run.</h2>
       <p>Built-in tools and MCP tools sit in one list. At the start of each run the server looks at <strong>what you have set up and what this chat has switched off</strong>, and gives the model exactly the tools that follow from that. Nobody wires a tool to a chat by hand. Add an MCP server once and every chat can call it. A wake-up by the alarm gets what a turn in that chat gets.</p>
     </div>
@@ -552,12 +522,8 @@ footer a:hover { color: var(--fg); }
             <td>The chat's own alarm. In a wake-up: the time only, never the prompt</td>
           </tr>
           <tr>
-            <th>Feed<small>feed_* (4)</small></th>
-            <td>All four, if you let the AI post in the Feed's settings. In a wake-up: no delete, 10 posts a day</td>
-          </tr>
-          <tr>
             <th>Pictures<small>make_picture (1)</small></th>
-            <td>If a picture model is chosen in the Feed's settings</td>
+            <td>If a model under Server → Providers is marked Pictures. The picture is shown in the chat and counts toward the daily limit</td>
           </tr>
         </tbody>
       </table>
@@ -567,7 +533,7 @@ footer a:hover { color: var(--fg); }
       <div class="cell">
         <span class="tag">NARROW PER CHAT</span>
         <h3>The Tools menu only switches things off</h3>
-        <p>Each chat has a menu that can drop its memory, the look into other chats, note and tasks, the alarm tools, the Feed, pictures or any one server for that chat. It stores the exceptions, so a tool added later works in old chats too. It can never grant a chat something you have not set up.</p>
+        <p>Each chat has a menu that can drop its memory, the look into other chats, note and tasks, the alarm tools, pictures or any one server for that chat. It stores the exceptions, so a tool added later works in old chats too. It can never grant a chat something you have not set up.</p>
       </div>
       <div class="cell">
         <span class="tag">NO NAME CLASHES</span>
@@ -587,7 +553,7 @@ footer a:hover { color: var(--fg); }
 <section class="sec" id="alarm">
   <div class="wrap">
     <div class="head reveal">
-      <span class="kicker"><b>07</b> / Alarm</span>
+      <span class="kicker"><b>06</b> / Alarm</span>
       <h2>A chat that wakes itself up.</h2>
       <p>There are no separate agents. A chat can have <strong>one alarm: a time and a prompt</strong>. “Every morning at 8, check the inbox and add a task for each invoice” is one sentence in a chat. When the alarm rings, the scheduler only queues <strong>an ordinary run</strong> with the prompt as its message, so the queue, streaming, Stop, tool approvals, the token budget and push notifications apply with no extra machinery. A chat with an alarm shows an alarm sign in the sidebar.</p>
     </div>
@@ -606,7 +572,6 @@ footer a:hover { color: var(--fg); }
 
 <span class="c">tools</span>   what a turn in this chat gets, but:
         alarm_set   <span class="c">the time only, not the prompt</span>
-        feed_*      <span class="c">no delete, ≤ 10 posts per day</span>
 
 <span class="c">history</span> none. Every wake-up starts fresh.</pre>
       </div>
@@ -618,7 +583,7 @@ footer a:hover { color: var(--fg); }
           <div><dt>Waits</dt><dd>A due alarm never interrupts: it waits while the chat has a turn queued or running. A message you send during a wake-up queues behind it.</dd></div>
           <div><dt>Prompt</dt><dd>In a wake-up the model can move or stop the alarm but not rewrite its prompt, so text from a web page or a mail cannot change what the chat does next time.</dd></div>
           <div><dt>Limits</dt><dd>At most 48 wake-ups per chat and day. After 3 failed wake-ups in a row the alarm pauses itself and says so in the chat. A server that was off rings once, not once per missed turn.</dd></div>
-          <div><dt>Results</dt><dd>The answer is written into the chat, where you read it later, and a push notification tells you it is there. Reports and charts go to your <a href="#feed">Feed</a>.</dd></div>
+          <div><dt>Results</dt><dd>The answer is written into the chat, where you read it later, and a push notification tells you it is there.</dd></div>
         </dl>
       </div>
     </div>
@@ -629,7 +594,7 @@ footer a:hover { color: var(--fg); }
 <section class="sec tint" id="mcp">
   <div class="wrap">
     <div class="head reveal">
-      <span class="kicker"><b>08</b> / MCP</span>
+      <span class="kicker"><b>07</b> / MCP</span>
       <h2>External tools, with rules about repeating them.</h2>
       <p>Knitnox speaks MCP over <strong>Streamable HTTP</strong> with a client of its own, about 300 lines: <code>initialize</code>, <code>tools/list</code>, <code>tools/call</code>. Add a server by URL and optional headers, which are encrypted at rest.</p>
     </div>
@@ -672,7 +637,7 @@ footer a:hover { color: var(--fg); }
 <section class="sec" id="engine">
   <div class="wrap">
     <div class="head reveal">
-      <span class="kicker"><b>09</b> / The engine</span>
+      <span class="kicker"><b>08</b> / The engine</span>
       <h2>Generation belongs to the server, not to the browser tab.</h2>
       <p>Sending a message only stores it and queues a run. A worker goroutine per busy thread does the model and tool work and publishes progress; browsers are viewers that subscribe over SSE. Background answers, the queue, several tabs, reconnecting after sleep and a chat that works by its alarm all follow from that one decision.</p>
     </div>
@@ -699,7 +664,7 @@ for step = 1..:
           <li><span><b>Survives the browser.</b> Close the tab or let the laptop sleep: the run goes on. On return the page shows the stored state and the stream resumes from a snapshot.</span></li>
           <li><span><b>Survives a restart.</b> The queue is rows in SQLite. After a crash, running turns are marked interrupted, never silently re-run, and queued ones start again.</span></li>
           <li><span><b>Compaction.</b> Past 50 turns, or 70% of the model's context window, older turns are folded into a rolling summary. The last 10 stay verbatim and the originals are never deleted.</span></li>
-          <li><span><b>Cache-friendly prompts.</b> No clock, note, task list or post list in the system prompt. Time arrives as a stamp on each user message and the chat's state rides on the newest one, so the prompt prefix is byte-identical from turn to turn.</span></li>
+          <li><span><b>Cache-friendly prompts.</b> No clock, note or task list in the system prompt. Time arrives as a stamp on each user message and the chat's state rides on the newest one, so the prompt prefix is byte-identical from turn to turn.</span></li>
           <li><span><b>Nothing holds a slot forever.</b> An idle watchdog on the provider stream, a time limit per run, an approval timeout, and a cap on parallel runs you can change while it runs.</span></li>
           <li><span><b>A fault stays local.</b> A panic in one run, hook or background job fails that one thing, logs the stack and leaves the server up.</span></li>
         </ul>
@@ -712,7 +677,7 @@ for step = 1..:
 <section class="hood" id="hood">
   <div class="wrap">
     <div class="head reveal">
-      <span class="kicker"><b>10</b> / Under the hood</span>
+      <span class="kicker"><b>09</b> / Under the hood</span>
       <h2>Small on purpose.</h2>
       <p>The whole thing is one process and one data folder. No database server, no Redis, no Node, no Docker unless you want it. <strong>It runs on a laptop, a Raspberry Pi or a small VPS.</strong></p>
     </div>
@@ -727,7 +692,7 @@ for step = 1..:
       <div><b>SSE, not WebSockets</b>Token deltas carry a running length, so a client that missed events notices and resyncs from a snapshot. A slow browser can never block a worker.</div>
       <div><b>Strict browser policy</b>CSP with no inline scripts or styles. Model output is sanitised, and pictures hosted on other sites load only on a click, so an answer cannot leak data through an image URL.</div>
       <div><b>Secrets and sign-in</b>API keys and MCP headers are sealed with AES-256-GCM. Sessions, CSRF tokens, a login limiter that a stranger cannot use to lock you out, and a token budget for all chats together.</div>
-      <div><b>Installable</b>A PWA with Web Push: an answer is ready, a tool needs approval, a chat finished the work of its alarm, a new Feed post. Each kind has its own switch.</div>
+      <div><b>Installable</b>A PWA with Web Push: an answer is ready, a tool needs approval, a chat finished the work of its alarm. Each kind has its own switch.</div>
       <div><b>Operable</b><code>/healthz</code>, a rotating log file, command-line tools for the account and for backups, and housekeeping limits for old usage rows and alarm wake-ups.</div>
       <div><b>Readable</b>Nine internal packages with one job each. All SQL lives in <code>store</code>; the engine never renders HTML; the web layer never calls a model.</div>
     </div>
@@ -745,20 +710,20 @@ for step = 1..:
 <section class="sec" id="recipes">
   <div class="wrap">
     <div class="head reveal">
-      <span class="kicker"><b>11</b> / What you can build</span>
+      <span class="kicker"><b>10</b> / What you can build</span>
       <h2>The parts are few. The combinations are the point.</h2>
       <p>Nothing here is a special feature. Each one is the same handful of parts, connected differently.</p>
     </div>
     <div class="grid two reveal">
       <div class="cell">
-        <span class="tag">CHAT + TASKS + DAILY ALARM + FEED</span>
+        <span class="tag">CHAT + TASKS + DAILY ALARM</span>
         <h3>A morning brief</h3>
-        <p>Every morning the chat wakes up, reads its open tasks and posts “three things today” to your Feed. Your phone gets the push.</p>
+        <p>Every morning the chat wakes up, reads its open tasks and writes “three things today” into the chat. Your phone gets the push.</p>
       </div>
       <div class="cell">
         <span class="tag">CHAT + ITS OWN MCP SERVER + WEEKLY ALARM</span>
-        <h3>A weekly numbers post</h3>
-        <p>A chat with one MCP server for your database or analytics, and only that chat has it. Every Monday it pulls the figures and posts a bar chart with a short report behind it.</p>
+        <h3>A weekly numbers report</h3>
+        <p>A chat with one MCP server for your database or analytics, and only that chat has it. Every Monday it pulls the figures and writes a short report into the chat.</p>
       </div>
       <div class="cell">
         <span class="tag">CHAT + ITS OWN MCP SERVER + HOURLY ALARM</span>
@@ -800,7 +765,7 @@ for step = 1..:
 <section class="sec tint" id="download">
   <div class="wrap">
     <div class="head reveal">
-      <span class="kicker"><b>12</b> / Run it</span>
+      <span class="kicker"><b>11</b> / Run it</span>
       <h2>Download, unpack, start.</h2>
       <p>One file per system. Start it and open <code>http://localhost:8080</code>; the set-up page makes your account, the only one. The binaries are unsigned, so Windows and macOS warn on first start. Each release is built by GitHub from the public source and lists SHA-256 checksums.</p>
     </div>
@@ -826,7 +791,7 @@ for step = 1..:
       </article>
     </div>
 
-    <p class="after reveal">The <a href="https://github.com/knitnox/knitnox/blob/main/docs/INSTALL.md">install guide</a> has every step for each system: getting past the first-start warning, connecting a model and updating. <a href="https://github.com/knitnox/knitnox/releases/latest">All downloads and checksums</a> are on GitHub. Upgrading from a version with several accounts keeps one account and cannot be undone, so back up with the old version first and read the <a href="https://github.com/knitnox/knitnox#upgrading-from-a-version-with-several-accounts">upgrade note</a>.</p>
+    <p class="after reveal">The <a href="https://github.com/knitnox/knitnox/blob/main/docs/INSTALL.md">install guide</a> has every step for each system: getting past the first-start warning, connecting a model and updating. <a href="https://github.com/knitnox/knitnox/releases/latest">All downloads and checksums</a> are on GitHub. Upgrading from a version with several accounts keeps one account and cannot be undone, so back up with the old version first and read the <a href="https://github.com/knitnox/knitnox#upgrading-from-a-version-with-several-accounts">upgrade note</a>. Upgrading from a version with the Feed deletes all posts and the models marked Video, which cannot be undone either: the <a href="https://github.com/knitnox/knitnox#upgrading-from-a-version-with-the-feed">note on the Feed</a> says what is kept.</p>
 
     <div class="split sub reveal">
       <div>

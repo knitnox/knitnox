@@ -16,7 +16,7 @@ var backupMu sync.Mutex // one backup at a time
 
 // Backup writes a consistent snapshot of everything Knitnox needs into
 // destDir/knitnox-<timestamp>/: the database (VACUUM INTO), the secret key
-// file next to the database (if any), the uploads and the feed media. The
+// file next to the database (if any) and the uploads. The
 // database copy is then opened and checked, so a backup that is reported as
 // written can also be read. A backup that fails half-way is removed again.
 // It returns the created folder.
@@ -50,11 +50,6 @@ func (s *Store) Backup(dataDir, destDir string) (out string, err error) {
 	}
 	if err := copyDir(s.UploadDir, filepath.Join(out, "uploads")); err != nil {
 		return "", err
-	}
-	if info, err := os.Stat(s.FeedMediaDir()); err == nil && info.IsDir() { // pictures, voice and video of feed posts
-		if err := copyDir(s.FeedMediaDir(), filepath.Join(out, "feedmedia")); err != nil {
-			return "", err
-		}
 	}
 	return out, nil
 }

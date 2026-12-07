@@ -80,10 +80,10 @@
             <label class="check"><input type="checkbox" name="share_links" value="1" {{if .S.ShareLinks}}checked{{end}}>
               <span>Allow read-only links to chats<small>Anyone who has such a link can read that chat <b>without an account</b>; nobody can write through it. You make the link in a chat's panel, decide whether tool results are shown, and can stop it at any time. When this is off, no link can be made and the existing ones stop working until it is on again.</small></span></label>
           </div>
-          <div class="card" id="feed">
-            <h3 class="card-title">Feed</h3>
-            <label class="feed-media-limit">Pictures, recordings and videos per day <small class="muted">how many the AI may make in a day, with the models marked as Pictures, Voice or Video under <a href="/admin/providers">Providers</a> · 0 = no limit</small>
-              <input name="feed_media_daily" type="number" min="0" max="10000" value="{{.S.FeedMediaDaily}}"></label>
+          <div class="card" id="media">
+            <h3 class="card-title">Pictures and voice</h3>
+            <label class="media-limit">Pictures and recordings per day <small class="muted">how many may be made in a day: pictures the AI draws in a chat and answers read aloud, with the first model marked as Pictures or Voice under <a href="/admin/providers">Providers</a> · 0 = no limit</small>
+              <input name="media_daily" type="number" min="0" max="10000" value="{{.S.MediaDaily}}"></label>
           </div>
           <div class="card">
             <h3 class="card-title">Queue, tools &amp; capacity</h3>

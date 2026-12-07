@@ -32,7 +32,7 @@ func TestToolsMenu(t *testing.T) {
 	}
 
 	page := alice.get(path)
-	for _, want := range []string{`id="tools-body"`, "Memory", "Memory of your other chats", "Note and tasks", "Alarm", "Mail", "asks you before each tool", "Off for your account. Turn it on under Feed"} {
+	for _, want := range []string{`id="tools-body"`, "Memory", "Memory of your other chats", "Note and tasks", "Alarm", "Mail", "asks you before each tool", "Pictures", "No picture model yet. Add one under Server → Providers"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the chat page lacks %q", want)
 		}
@@ -69,8 +69,8 @@ func TestToolsMenu(t *testing.T) {
 		set(alice, key, "1")
 	}
 
-	// Not set up, made up, or a server that does not exist: refused, nothing stored.
-	for _, key := range []string{store.ToolFeed, "plan", "agents", "everything", "mcp:99999", ""} {
+	// Not set up (no picture model yet), made up, or a server that does not exist: refused, nothing stored.
+	for _, key := range []string{store.ToolPictures, "feed", "plan", "agents", "everything", "mcp:99999", ""} {
 		if code, _ := set(alice, key, "0"); code != http.StatusBadRequest {
 			t.Errorf("key %q: %d, want 400", key, code)
 		}

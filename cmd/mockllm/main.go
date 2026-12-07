@@ -15,12 +15,11 @@
 // note, "todo ..." adds a task and "tasks" lists them; "alarm 10 ..." sets the
 // chat's alarm to ring in 10 minutes with the rest as its prompt, and "alarm off"
 // removes it. When the alarm rings, the prompt is answered like a message, so an
-// alarm with the prompt "todo water the plants" adds a task. With the Feed
-// turned on, "post ..." adds a post with a short report and a small chart, "draw ..." a post with a
-// diagram, and "picture ...", "say ..." and "film ..." a post with a picture, a
-// recording or a video (add the models mock-image, mock-voice and mock-video and
-// mark them as Pictures, Voice and Video). POST /v1/embeddings returns simple
-// word-based vectors, so "smart search" can be tried with a model named "mock-embed".
+// alarm with the prompt "todo water the plants" adds a task. "paint ..." makes
+// a picture in the chat, and "Read aloud" under an answer makes a recording
+// (add the models mock-image and mock-voice and mark them as Pictures and
+// Voice). POST /v1/embeddings returns simple word-based vectors, so "smart
+// search" can be tried with a model named "mock-embed".
 package main
 
 import (
@@ -43,9 +42,9 @@ func main() {
 	http.HandleFunc("POST /v1/chat/completions", chat)
 	http.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"id": "mock"}, map[string]any{"id": "mock-embed"},
-			map[string]any{"id": "mock-image"}, map[string]any{"id": "mock-voice"}, map[string]any{"id": "mock-video"}}})
+			map[string]any{"id": "mock-image"}, map[string]any{"id": "mock-voice"}}})
 	})
-	registerMedia() // pictures, voice and video (media.go)
+	registerMedia() // pictures and voice (media.go)
 	http.HandleFunc("POST /v1/embeddings", embeddings)
 	http.HandleFunc("/mcp", mcp)
 	log.Printf("mock LLM on http://localhost%s/v1  ·  mock MCP on http://localhost%s/mcp", addr, addr)
@@ -125,7 +124,7 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if images > 0 && !sawTool && !strings.HasPrefix(req.Messages[0].Content.text, "You check a picture") {
+	if images > 0 && !sawTool {
 		reply := fmt.Sprintf("I can see **%d image(s)** in your message. (This is the mock server. A real vision model would describe them here.)", images)
 		if lastUser != "" {
 			reply += "\n\nYou also wrote:\n\n> " + lastUser
@@ -155,17 +154,6 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	}
 	lower := strings.ToLower(lastUser)
-	// The check of a finished picture (Feed): fine, unless the description says "blurry".
-	if strings.HasPrefix(req.Messages[0].Content.text, "You check a picture") {
-		answer := "OK"
-		if strings.Contains(lower, "blurry") {
-			answer = "A sharp, clear photo of " + strings.TrimSpace(strings.ReplaceAll(strings.TrimPrefix(lastUser, "The description: "), "blurry", ""))
-		}
-		delta(map[string]any{"content": answer})
-		send(map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 900, "completion_tokens": 10}})
-		fmt.Fprint(w, "data: [DONE]\n\n")
-		return
-	}
 	// The chat's memory: "remember ..." saves, "recall ..." searches.
 	if save := toolNamed("memory_save"); save != "" && !sawTool && strings.HasPrefix(lower, "remember") {
 		fact := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lastUser[len("remember"):]), "that"))
@@ -206,37 +194,10 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Feed (offered when the user let the AI post): "post ..." adds a post with a report and a chart.
-	if post := toolNamed("feed_post"); post != "" && !sawTool && strings.HasPrefix(lower, "post ") {
-		callTool(post, map[string]any{
-			"text": strings.TrimSpace(lastUser[len("post "):]),
-			"report": strings.Join([]string{"## Mock report", "", "This report was written by the **mock** model.", "",
-				"- It opens behind the words *Read the full report*.", "- Lists, tables and `code` work.", "",
-				"| day | visits |", "|---|---|", "| Mon | 12 |", "| Tue | 18 |"}, "\n"),
-			"chart": map[string]any{"type": "bar", "title": "Visits this week", "labels": []string{"Mon", "Tue", "Wed", "Thu", "Fri"}, "values": []float64{12, 18, 9, 22, 15}},
-		})
-		return
-	}
-
 	// A picture in the chat itself (offered when a picture model is set up): "paint ...".
 	if pic := toolNamed("make_picture"); pic != "" && !sawTool && strings.HasPrefix(lower, "paint ") {
 		callTool(pic, map[string]any{"description": strings.TrimSpace(lastUser[len("paint "):])})
 		return
-	}
-
-	if post := toolNamed("feed_post"); post != "" && !sawTool {
-		for word, arg := range map[string]string{"picture ": "image", "say ": "voice", "film ": "video", "draw ": "svg"} {
-			if !strings.HasPrefix(lower, word) {
-				continue
-			}
-			rest := strings.TrimSpace(lastUser[len(word):])
-			args := map[string]any{"text": rest, arg: rest}
-			if arg == "svg" {
-				args[arg] = mockDiagram(rest)
-			}
-			callTool(post, args)
-			return
-		}
 	}
 
 	if strings.HasPrefix(req.Messages[0].Content.text, "You maintain the running memory") {
@@ -273,9 +234,6 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		}
 		if strings.HasPrefix(lastTool, "The picture was made") { // an answer from make_picture
 			reply = "Here is your picture."
-		}
-		if strings.HasPrefix(lastTool, "Posted as #") { // an answer from the feed tool
-			reply = "Done. " + lastTool + " Open **Feed** in the sidebar to see it."
 		}
 		for _, start := range []string{"Added as task #", "- #", "This chat has no", "The note is", "The alarm is", "Error: "} { // the chat's note, tasks and alarm
 			if strings.HasPrefix(lastTool, start) {

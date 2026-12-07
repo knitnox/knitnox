@@ -34,9 +34,9 @@ func pictureTool(f *fixture, tc *turnCtx) (*toolset, bool) {
 	return ts, f.eng.addPictureTool(ts, tc)
 }
 
-// The AI in a person's own chat can make a picture. It is kept with the
-// chat like an upload, counts toward the daily limit when the server's model
-// made it, and a refusal by the provider reaches the model in plain words.
+// The AI in a chat can make a picture. It is kept with the chat like an
+// upload, counts toward the daily limit, and a refusal by the provider reaches
+// the model in plain words.
 func TestMakePictureInChat(t *testing.T) {
 	mp := newMediaProvider(t)
 	f := setup(t, mp.URL)
@@ -48,7 +48,7 @@ func TestMakePictureInChat(t *testing.T) {
 	if _, ok := pictureTool(f, tc); ok {
 		t.Fatal("the tool is offered although no picture model is set up")
 	}
-	if pic, voice := f.eng.CanMakeInChat(f.owner); pic || voice {
+	if pic, voice := f.eng.CanMakeInChat(); pic || voice {
 		t.Fatal("chat media is offered without any model")
 	}
 	f.st.CreateModelKind(sharedProvider(t, f), "img-1", store.ModelImage, 0, 0, 0, false)
@@ -72,7 +72,7 @@ func TestMakePictureInChat(t *testing.T) {
 		t.Fatalf("the image model was asked for %q", mp.prompts)
 	}
 	if n := f.st.MadeMediaSince(f.owner, "2000-01-01 00:00:00"); n != 1 {
-		t.Fatalf("%d made with the server's model, want 1", n)
+		t.Fatalf("%d pictures counted, want 1", n)
 	}
 	// The picture is not a file the hourly sweep may take for an orphan.
 	if n, _ := f.st.SweepOrphanUploads(); n != 0 {
@@ -90,13 +90,23 @@ func TestMakePictureInChat(t *testing.T) {
 		t.Fatalf("%d attachments after two failures", len(atts[msg.ID]))
 	}
 
-	// The daily limit covers chat pictures and feed media together.
-	saveSettings(t, f.st, func(s *store.Settings) { s.FeedMediaDaily = 1 })
-	if out := callTool(ts, "make_picture", `{"description":"one more"}`); !strings.Contains(out, "limit of 1") {
+	// The daily limit: one picture was made today, so a limit of one is used up.
+	saveSettings(t, f.st, func(s *store.Settings) { s.MediaDaily = 1 })
+	if out := callTool(ts, "make_picture", `{"description":"one more"}`); !strings.Contains(out, "limit of 1") || !strings.Contains(out, "Server → Settings") {
 		t.Fatalf("over the limit = %q", out)
 	}
-	if _, err := f.eng.CreateFeedPost(f.owner, store.FeedPostInput{Body: "x", MediaKind: store.MediaImage, MediaPrompt: "y"}, store.FeedActor{Kind: store.FeedByUser}, 0); err == nil || !strings.Contains(err.Error(), "limit of 1") {
-		t.Fatalf("a feed picture after the chat used up the limit: %v", err)
+	saveSettings(t, f.st, func(s *store.Settings) { s.MediaDaily = 2 })
+	if out := callTool(ts, "make_picture", `{"description":"one more"}`); !strings.Contains(out, "is now shown to the user") {
+		t.Fatalf("under a higher limit = %q", out)
+	}
+
+	// The model is switched off under Providers while a run has the tool: the tool says so.
+	f.st.ToggleModel(f.st.ModelIDByName(sharedProvider(t, f), "img-1"))
+	if out := callTool(ts, "make_picture", `{"description":"too late"}`); !strings.Contains(out, "Server → Providers") {
+		t.Fatalf("without the model = %q", out)
+	}
+	if _, ok := pictureTool(f, tc); ok {
+		t.Fatal("the tool is offered although the picture model is switched off")
 	}
 }
 
@@ -139,15 +149,21 @@ func TestReadAloud(t *testing.T) {
 	if _, err := f.eng.SpeakMessage(ctx, f.owner, msg); !errors.Is(err, store.ErrNoMediaModel) {
 		t.Fatalf("without a voice model: %v", err)
 	}
-	f.st.CreateModelKind(sharedProvider(t, f), "tts-1", store.ModelVoice, 0, 0, 0, false)
-	if _, voice := f.eng.CanMakeInChat(f.owner); !voice {
+	pid := sharedProvider(t, f)
+	f.st.CreateModelKind(pid, "tts-1", store.ModelVoice, 0, 0, 0, false)
+	f.st.SetModelVoiceName(f.st.ModelIDByName(pid, "tts-1"), "onyx")
+	if _, voice := f.eng.CanMakeInChat(); !voice {
 		t.Fatal("read aloud is not offered with a voice model")
 	}
 	a, err := f.eng.SpeakMessage(ctx, f.owner, msg)
 	if err != nil || !a.IsAudio() || a.Mime != "audio/mpeg" || a.MessageID != msg.ID {
 		t.Fatalf("recording = %+v, %v", a, err)
 	}
-	saveSettings(t, f.st, func(s *store.Settings) { s.FeedMediaDaily = 1 }) // used up by the recording itself
+	// It is spoken with the voice set on the model under Server → Providers.
+	if data, err := os.ReadFile(f.st.AttachmentPath(a)); err != nil || !strings.Contains(string(data), "voice=onyx") {
+		t.Fatalf("the recording = %q, %v", data, err)
+	}
+	saveSettings(t, f.st, func(s *store.Settings) { s.MediaDaily = 1 }) // used up by the recording itself
 	again, err := f.eng.SpeakMessage(ctx, f.owner, msg)
 	if err != nil || again.ID != a.ID {
 		t.Fatalf("second listen = %+v, %v (a kept recording must not be made or counted again)", again, err)
@@ -156,7 +172,7 @@ func TestReadAloud(t *testing.T) {
 	if _, err := f.eng.SpeakMessage(ctx, f.owner, other); err == nil || !strings.Contains(err.Error(), "limit of 1") {
 		t.Fatalf("over the limit: %v", err)
 	}
-	saveSettings(t, f.st, func(s *store.Settings) { s.FeedMediaDaily = 0 })
+	saveSettings(t, f.st, func(s *store.Settings) { s.MediaDaily = 0 })
 	if _, err := f.eng.SpeakMessage(ctx, f.owner, aiMessage(t, f, tid, "please fail")); err == nil || !strings.Contains(err.Error(), "content policy says no") {
 		t.Fatalf("a refusal by the provider: %v", err)
 	}

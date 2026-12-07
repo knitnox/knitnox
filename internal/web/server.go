@@ -83,7 +83,6 @@ func New(st *store.Store, eng *engine.Engine, h *hub.Hub, log *slog.Logger, opt 
 	}
 	eng.OnRunFinished = s.onRunFinished
 	eng.OnApproval = s.onApproval
-	eng.OnFeedPost = s.onFeedPost
 	return s, nil
 }
 
@@ -163,7 +162,7 @@ func (s *Server) parseTemplates() error {
 		"add":       func(a, b int) int { return a + b },
 		"kindLabel": modelKindLabel, // image -> "Pictures"
 		"modelKinds": func() []string { // every kind, in the order shown
-			return []string{store.ModelChat, store.ModelEmbedding, store.ModelImage, store.ModelVoice, store.ModelVideo}
+			return []string{store.ModelChat, store.ModelEmbedding, store.ModelImage, store.ModelVoice}
 		},
 		"fmtK": func(n int) string { // 123456 -> "123k"
 			if n >= 1000 {
@@ -173,7 +172,7 @@ func (s *Server) parseTemplates() error {
 		},
 	}
 	s.pages = map[string]*template.Template{}
-	pages := []string{"auth", "chat", "settings", "admin", "error", "search", "help", "memory", "feed", "shared"}
+	pages := []string{"auth", "chat", "settings", "admin", "error", "search", "help", "memory", "shared"}
 	for _, p := range pages {
 		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFS,
 			"templates/layout.html", "templates/partials.html", "templates/icons.html", "templates/"+p+".html")
@@ -283,27 +282,6 @@ func (s *Server) Handler() http.Handler {
 	u("POST /t/{id}/alarm/off", s.alarmOff)
 	u("POST /t/{id}/alarm/pause", s.alarmPause)
 	u("POST /t/{id}/alarm/run", s.alarmRun)
-
-	u("GET /feed", s.feedPage)
-	u("POST /feed", s.feedCreate)
-	u("GET /feed/more", s.feedMore)
-	u("GET /feed/new", s.feedNew)
-	u("GET /feed/count", s.feedCount)
-	u("GET /feed/events", s.feedEvents)
-	u("GET /feed/p/{id}", s.feedCard)
-	u("GET /feed/p/{id}/edit", s.feedEdit)
-	u("GET /feed/p/{id}/picture.svg", s.feedPicture)
-	u("POST /feed/p/{id}", s.feedUpdate)
-	u("POST /feed/p/{id}/keep", s.feedKeep)
-	u("POST /feed/p/{id}/delete", s.feedDelete)
-	u("POST /feed/p/{id}/restore", s.feedRestore)
-	u("POST /feed/p/{id}/purge", s.feedPurge)
-	u("POST /feed/bin/empty", s.feedBinEmpty)
-	u("GET /feed/settings", s.feedSettingsPage)
-	u("POST /feed/settings", s.feedSwitch)
-	u("POST /feed/settings/keep", s.feedKeepSave)
-	u("POST /feed/settings/models", s.feedModelsSave)
-	u("GET /feed/p/{id}/media", s.feedMedia)
 
 	u("GET /help", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/help/guide", http.StatusSeeOther) })
 	u("GET /help/{doc}", s.helpPage)
@@ -452,7 +430,6 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, page, na
 			}
 			data["ThreadGroups"], data["Archived"] = groupThreads(threads, time.Now().UTC())
 			data["HasChats"] = len(threads) > 0
-			data["FeedNew"] = s.st.FeedUnread(u.ID, s.feedPublicOn()) // posts not looked at yet
 		}
 	}
 	t := s.pages[page]
@@ -600,21 +577,6 @@ func (s *Server) StartJanitor(ctx context.Context) {
 	sweep := func() {
 		s.st.PurgeExpiredSessions()
 		s.logins.sweep()
-		if n, err := s.st.PurgeOldFeedBin(); err != nil {
-			s.log.Warn("feed bin sweep failed", "err", err)
-		} else if n > 0 {
-			s.log.Info("removed old posts from feed bins", "count", n)
-		}
-		if n, err := s.st.PurgeOldFeedPosts(); err != nil {
-			s.log.Warn("old feed posts sweep failed", "err", err)
-		} else if n > 0 {
-			s.log.Info("removed feed posts older than their owners keep them", "count", n)
-		}
-		if n, err := s.st.SweepFeedMedia(); err != nil {
-			s.log.Warn("feed media sweep failed", "err", err)
-		} else if n > 0 {
-			s.log.Info("removed feed media files that no post uses", "count", n)
-		}
 		if n, err := s.st.SweepOrphanUploads(); err != nil {
 			s.log.Warn("upload sweep failed", "err", err)
 		} else if n > 0 {

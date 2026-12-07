@@ -21,7 +21,7 @@ type Model struct {
 	OutputPrice   float64
 	Enabled       bool
 	Vision        bool   // accepts image input
-	Kind          string // chat | embedding | image | voice | video
+	Kind          string // chat | embedding | image | voice
 	VoiceName     string // a voice model: the voice it speaks with, "" = its usual one
 }
 
@@ -189,12 +189,11 @@ const (
 	ModelEmbedding = "embedding"
 	ModelImage     = "image"
 	ModelVoice     = "voice"
-	ModelVideo     = "video"
 )
 
 func ValidModelKind(k string) bool {
 	switch k {
-	case ModelChat, ModelEmbedding, ModelImage, ModelVoice, ModelVideo:
+	case ModelChat, ModelEmbedding, ModelImage, ModelVoice:
 		return true
 	}
 	return false
@@ -217,8 +216,6 @@ func GuessModelKind(name string) string {
 		return ModelEmbedding
 	case has("tts", "speech", "voice", "kokoro", "elevenlabs"):
 		return ModelVoice
-	case has("sora", "video", "veo", "kling", "wan-", "wan2"):
-		return ModelVideo
 	case has("dall-e", "dalle", "gpt-image", "image", "flux", "stable-diffusion", "sdxl", "imagen", "ideogram", "recraft"):
 		return ModelImage
 	}

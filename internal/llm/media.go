@@ -12,33 +12,27 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 )
 
-// Pictures, voice and video from OpenAI-compatible endpoints:
+// Pictures and voice from OpenAI-compatible endpoints:
 //
 //	POST {base}/images/generations   -> a picture (base64 or a link to it)
 //	POST {base}/audio/speech         -> a voice recording
-//	POST {base}/videos, then GET {base}/videos/{id} until it is done,
-//	     then GET {base}/videos/{id}/content -> a video
 //
-// Pictures and voice follow the format most providers share. The video
-// format was OpenAI's (shut down there in September 2026); OpenRouter and
-// DeepInfra speak it too. Where a provider differs a little, the difference
-// is handled here:
+// Both follow the format most providers share. Where a provider differs a
+// little, the difference is handled here:
 //
 //   - OpenRouter makes pictures at {base}/images and sends speech as raw
 //     PCM unless asked for mp3.
 //   - DeepInfra documents speech one level up, outside its /openai path.
 //   - Voice names differ per provider, so "alloy" is only a first try.
-//   - A failed video job may carry its error as plain text or as an object.
 
 // MediaRequest asks a model for one piece of media.
 type MediaRequest struct {
 	BaseURL string
 	APIKey  string
 	Model   string
-	Prompt  string // what to draw or film, or the text to speak
+	Prompt  string // what to draw, or the text to speak
 	Voice   string // voice name for speech; "" = the model's usual one ("alloy" only where the provider refuses to speak without a name)
 	UserURL bool   // a user's own provider: guarded addresses are refused
 }
@@ -46,7 +40,7 @@ type MediaRequest struct {
 // Media is a finished file.
 type Media struct {
 	Data []byte
-	Mime string // e.g. image/png, audio/mpeg, video/mp4
+	Mime string // e.g. image/png, audio/mpeg
 }
 
 const mediaMaxBytes = 100 << 20
@@ -249,79 +243,4 @@ func wavFromPCM(pcm []byte, rate int) []byte {
 	le(uint32(len(pcm)))
 	b.Write(pcm)
 	return b.Bytes()
-}
-
-// GenerateVideo asks a video model for a short film and waits until it is
-// ready. poll is how long to wait between looks (0 = 5 seconds); the context
-// sets the overall limit.
-func GenerateVideo(ctx context.Context, req MediaRequest, poll time.Duration) (*Media, error) {
-	if poll <= 0 {
-		poll = 5 * time.Second
-	}
-	type job struct {
-		ID     string          `json:"id"`
-		Status string          `json:"status"`
-		Error  json.RawMessage `json:"error"` // plain text, or an object with a message
-	}
-	why := func(raw json.RawMessage) string {
-		var text string
-		var obj struct {
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(raw, &text) != nil {
-			json.Unmarshal(raw, &obj)
-			text = obj.Message
-		}
-		return strings.TrimSpace(text)
-	}
-	read := func(resp *http.Response) (*job, error) {
-		defer resp.Body.Close()
-		j := &job{}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(j); err != nil {
-			return nil, fmt.Errorf("the video endpoint did not answer with JSON: %w", err)
-		}
-		return j, nil
-	}
-	resp, err := mediaCall(ctx, req.UserURL, http.MethodPost, req.BaseURL+"/videos", req.APIKey, map[string]any{"model": req.Model, "prompt": req.Prompt})
-	if err != nil {
-		return nil, err
-	}
-	j, err := read(resp)
-	if err != nil {
-		return nil, err
-	}
-	if j.ID == "" {
-		return nil, errors.New("the video endpoint did not start a job")
-	}
-	for {
-		switch strings.ToLower(j.Status) {
-		case "completed", "succeeded", "done":
-			file, err := mediaCall(ctx, req.UserURL, http.MethodGet, req.BaseURL+"/videos/"+j.ID+"/content", req.APIKey, nil)
-			if err != nil {
-				return nil, fmt.Errorf("could not fetch the video: %w", err)
-			}
-			return readMedia(file, "video/mp4")
-		case "failed", "cancelled", "canceled", "error", "expired":
-			if msg := why(j.Error); msg != "" {
-				return nil, errors.New("the provider could not make the video: " + msg)
-			}
-			return nil, errors.New("the provider could not make the video")
-		}
-		select {
-		case <-ctx.Done():
-			return nil, errors.New("the video took too long to make")
-		case <-time.After(poll):
-		}
-		resp, err := mediaCall(ctx, req.UserURL, http.MethodGet, req.BaseURL+"/videos/"+j.ID, req.APIKey, nil)
-		if err != nil {
-			return nil, err
-		}
-		id := j.ID
-		if j, err = read(resp); err != nil {
-			return nil, err
-		}
-		if j.ID == "" {
-			j.ID = id
-		}
-	}
 }

@@ -15,7 +15,7 @@ This guide has two parts. The first part starts from what you need and is all mo
 | A long chat loses the thread: where do things stand, what is still to do? | The chat's **note and tasks**: one short text and a to-do list the AI reads before every answer | [Keep a project in one chat](#1-keep-a-project-in-one-chat) |
 | You repeat the same facts in every chat | Every chat has a **memory**, and your other chats can look into it | [Memory](#memory-what-a-chat-remembers) |
 | Something should happen every morning without you | An **alarm** in a chat: a time and a prompt. The chat then works by itself | [Alarm](#alarm-a-chat-that-works-by-itself) |
-| You are busy and miss what happened | The **Feed**: short updates from your chats, also from the ones that work by their alarm | [Stay up to date without looking everywhere](#3-stay-up-to-date-without-looking-everywhere) |
+| You are busy and miss what happened | **Notifications**: your phone or computer tells you when an answer is ready, and when a chat has finished the work its alarm started | [Let a chat work while you are away](#3-let-a-chat-work-while-you-are-away) |
 | The AI should do things, not only talk: search the web, read a calendar, use a service of yours | A **tool server (MCP)**: gives the AI tools. Add one for all your chats or for one chat | [Give the AI tools](#give-the-ai-tools-mcp-servers) |
 | You want to show someone a chat, but not let them write | A **read-only link** | [Show a chat to others](#show-a-chat-to-others-a-read-only-link) |
 | The bill from your AI provider should not run away | The **token budget**: a limit for all chats together, per day or per month | [Usage and the token budget](#usage-and-the-token-budget) |
@@ -35,10 +35,7 @@ Every chat carries four things of its own:
 
 A chat can also **read the memory of your other chats**, so a fact you told one chat is found in the next. It never changes another chat's memory.
 
-Two more things sit beside the chats:
-
-- The **Feed** is one page of short posts. Your chats write there when you ask, and so does a chat that works by its alarm.
-- **Server** in the sidebar is where you connect the AI models, set the token budget, and find the limits and the backups.
+One more thing sits beside the chats: **Server** in the sidebar is where you connect the AI models, set the token budget, and find the limits and the backups.
 
 A short example. You plan a move in a chat called "Move house". Its memory keeps what you settled: the van is booked for June 21. You type "add a task to cancel the old internet contract, and remind me tomorrow at 9". The chat now has the task, and an alarm. The next morning the chat wakes up, sees the open task and writes you a reminder.
 
@@ -65,17 +62,15 @@ Each one takes a few minutes. The example is a move, but a trip, a course or a p
 
 Only the AI writes to a chat's memory. You tell it in the chat what to keep, and you can delete what is wrong.
 
-### 3. Stay up to date without looking everywhere
+### 3. Let a chat work while you are away
 
-Your **Feed** is a private timeline. A chat can report to it while you are away.
+A chat can do a job by itself at a set time, and you can be told when it is done.
 
-1. Open **Feed**, click the settings button, then **AI access**, and click **Let the AI post**. You do this once.
-2. Start a chat for the matter, for example "Project news".
-3. Type what you want and when: "Every morning at 8, look for news about my project and post a short summary to my feed."
-4. The AI sets the chat's **alarm** and tells you when it rings. A small alarm sign appears next to the chat in the sidebar.
-5. Read the result in your Feed, or open the chat: every wake-up is there, under a line that says **The alarm rang**.
-
-You can also ask in any chat, at any time: "post this to my feed".
+1. Start a chat for the matter, for example "Project news".
+2. Type what you want and when: "Every morning at 8, look for news about my project and write a short summary."
+3. The AI sets the chat's **alarm** and tells you when it rings. A small alarm sign appears next to the chat in the sidebar.
+4. Read the result in the chat: every wake-up is there, under a line that says **The alarm rang**.
+5. To be told when the work is done, switch notifications on under **Settings → Notifications**. Tapping one opens the chat.
 
 The rest of this guide explains each part in detail.
 
@@ -94,7 +89,7 @@ Until you have done its four steps, the home screen shows a **Getting started** 
 | Where | What is there |
 |---|---|
 | **Sidebar, top** | **New chat** and **Search or jump to…** (`Ctrl+K`) |
-| **Sidebar, middle** | **Feed**, **Settings**, **Help & guides** and **Server**, then your chats: pinned ones first, the others by date, archived ones folded away at the end. A small alarm sign next to a chat means its alarm is on (grey: paused) |
+| **Sidebar, middle** | **Settings**, **Help & guides** and **Server**, then your chats: pinned ones first, the others by date, archived ones folded away at the end. A small alarm sign next to a chat means its alarm is on (grey: paused) |
 | **Top of a chat** | The model, the number of open tasks, when the alarm rings, and **Note & alarm**, which opens everything the chat keeps |
 | **Sidebar, bottom** | Your name: switch between light and dark, open Settings, report an issue, log out |
 | **A small "?"** | Click it for a plain-words explanation of the thing next to it |
@@ -119,7 +114,7 @@ To change how Knitnox looks, open **Settings → Appearance**: choose **Auto**, 
 
 On a phone, **Enter** adds a new line and the arrow button sends.
 
-**Pictures and voice need a model.** Add a picture model or a voice model under **Server → Providers**; after that both work with nothing more to set up. If you have several, or want to turn one off, open **Feed → More settings → Pictures, voice and video**. If the speaker button is missing, or the AI says it cannot make pictures, no such model exists yet. There is a limit on how many pictures and recordings are made in a day, counted together with the Feed; you set it under **Server → Settings → Feed**.
+**Pictures and voice need a model.** Add a picture model or a voice model under **Server → Providers** and see that it is marked **Pictures** or **Voice**; after that both work with nothing more to set up. If the speaker button is missing, or the AI says it cannot make pictures, no such model exists yet. Which model is used, how to pick the voice, and the limit on how many pictures and recordings are made in a day are explained under [Providers](#providers). To have no pictures in one chat, switch **Pictures** off in its **Tools** menu.
 
 ## Attach images and files
 
@@ -192,13 +187,12 @@ Click **Tools** next to **Attach**, on the home screen before you start or in an
 | **Memory of your other chats** | Reading what your other chats remember. Off: this chat keeps to its own memory |
 | **Note and tasks** | Reading and changing the chat's note and its to-do list |
 | **Alarm** | Letting the AI set, move and remove the chat's alarm. You can always set it yourself |
-| **Feed** | Posting to your feed and reading your posts |
 | **Pictures** | Making a picture in the chat |
 | Each tool server | Every tool of that server |
 
 - Everything a chat keeps is **on** in a new chat. There is nothing to turn on first.
 - A switch changes **this chat only**. Other chats stay as they are.
-- A greyed-out row is something you have not set up yet (the Feed, a picture model); **Open** takes you to where that is done.
+- A greyed-out row is something you have not set up yet (a picture model); **Open** takes you to where that is done.
 - The button shows how many things are off, for example **Tools · 2 off**.
 - Fewer tools make answers cheaper and keep the AI on the point. Switching **Memory** off is the way to have a chat the AI remembers nothing from.
 - **In the middle of a chat** the menu shows a note: after a change, the next reply is a little slower and costs a little more, once, because the AI provider has to read the conversation again from the start. Choosing before the first message costs nothing.
@@ -285,7 +279,7 @@ An **alarm** is a time and a prompt. When it rings, the AI starts working in tha
 
 - "Tomorrow at 9, remind me to call the bank."
 - "Every morning at 8, look at the open tasks and tell me what is due."
-- "Every hour, check the status page and post to my feed if something is down."
+- "Every hour, check the status page and tell me if something is down."
 
 The AI sets the alarm, writes the prompt for it, and tells you when it rings, in your own time.
 
@@ -333,7 +327,6 @@ Good to know:
 - **A tool that asks first** waits for your answer when the alarm rings (you are notified), and is denied when none comes in time. For tools a chat should use by itself, choose **Run it automatically**.
 - **During a wake-up the AI can move the alarm** ("come back in 20 minutes") or stop it, but it cannot give it a new prompt. Only you can, or the AI in a turn you sent. So nothing a website or a mail says can change what the chat does next time.
 - **After the server was off,** an alarm that missed its time rings once, shortly after the server starts, then continues on its own rhythm. Missed turns are not made up.
-- **The Feed.** A wake-up can post to your Feed if you let the AI post (see below), at most 10 posts a day per chat, and it cannot delete posts.
 - **The token budget.** Wake-ups use tokens like any answer. A chat that wakes up often is the main reason to set a budget; see [Usage and the token budget](#usage-and-the-token-budget).
 - **Old wake-ups are removed.** A chat that wakes up often would grow for ever, so only the newest wake-ups are kept: 300 per chat, a number you can change under **Server → Settings → Housekeeping**. Your own messages are never removed this way.
 
@@ -343,96 +336,16 @@ Good to know:
 |---|---|---|
 | **Morning** | "You prepare my day. Be brief." | Every day at 7:30: "List the open tasks of this chat and what is due today." |
 | **Inbox** (with a mail tool server only for this chat) | "You look after my inbox. Never send anything without asking." | Every 2 hours: "Check for new mail that needs an answer. Add a task for each, with the sender and the subject." |
-| **Project news** | "You follow news about my project." | Every Monday at 9: "Search for news from the last week and post a summary with sources to my feed." |
-
-## Feed: short posts in one place
-
-The **Feed** is one page of short posts, newest first. It is where you see at a glance what happened and what was found, without opening every chat. Only you see it. Open **Feed** in the sidebar. The number next to it is how many posts you have not looked at yet.
-
-The page shows only posts. Everything else is one click away in the row at the top.
-
-| At the top | What it does |
-|---|---|
-| **Posts** | Your posts and the AI's, newest first. **Bin** appears next to it while you look at the bin |
-| **All posts ▾** | Show only posts written by you, or only posts written by the AI in your chats |
-| **Find a post…** | Search the text of posts and reports |
-| **Settings** (the sliders button) | **AI access** (may the AI post), **More settings** (how long posts are kept, the models for pictures, voice and video), how the Feed works, and the bin |
-| **New post** | Opens the box to write a post |
-
-### Write and read posts
-
-- **Post:** click **New post**, type, and click **Post**. A post is at most 500 characters.
-- **Add a photo or drawing:** click **Add a photo or drawing** and choose a photo (PNG, JPEG, WebP or GIF, up to 10 MB) or an SVG drawing. You can also paste a picture or drop it on the box. A post with a picture needs no text. A photo takes the place of what AI would add.
-- **Add a longer report:** open **Add a longer report** and write the details. They open behind **Read the full report**.
-- **Let AI add:** when a picture, voice or video model is set up, you can ask for **A picture**, **Read it aloud** or **A video** with your post. The post appears at once; the picture, recording or video shows up on it by itself when it is ready.
-- **Older posts:** the page shows the newest 20. Scroll down and 10 more load each time you reach the end.
-- **New posts:** when a post arrives while you are reading, a button such as **3 new posts** appears at the top. Click it to see them. Nothing moves until you do.
-- **Times:** the time on each post ("5 min ago", "Today 14:05") moves on by itself while the page is open.
-- **Where it came from:** a post the AI wrote names the chat it came from; click the name to open that chat.
-
-### Change, keep and delete
-
-Open the **⋯** menu on a post.
-
-- **Change the text:** edit the post and its report in place.
-- **Keep / Stop keeping:** a kept post is never removed for being old (see below). It shows **Kept**.
-- **Delete:** the post goes to the bin. Click **Undo** right away, or restore it later from the **Bin**.
-
-The **Bin** holds deleted posts for 30 days. Open it from the settings button. There you restore a post, delete it for good, or click **Empty the bin**.
-
-### Old posts are removed by themselves
-
-Posts older than 30 days are removed for good, together with their pictures, recordings and videos. They do not go to the bin. This keeps the feed about what is happening now and stops old files from filling the disk.
-
-- **Change the time:** open the settings button, then **More settings** → **How long posts are kept**. Choose 7 days up to 1 year, or **Never**.
-- **Hold on to one post:** choose **Keep** in its **⋯** menu.
-- A shorter time takes effect within the hour, also for posts already on your feed.
-
-There are no likes, comments or follows.
-
-### Let the AI post
-
-Open the settings button, then **AI access**. The AI cannot post until you click **Let the AI post**. After that, in your chats:
-
-- "Post a short summary of this to my feed."
-- "Post this with a diagram of the steps."
-- "What is on my feed about the invoice?"
-
-A chat that works by its alarm posts the same way: say so in the alarm's prompt ("… and post the result to my feed"). Such a chat may add at most 10 posts a day and cannot delete posts. To keep one chat away from the Feed, switch **Feed** off in its **Tools** menu.
-
-### What a post can carry
-
-| Extra | Needs a model? | What it is |
-|---|---|---|
-| Report | No | A longer text behind **Read the full report** |
-| Chart | No | Bars or a line, drawn from a few numbers the AI gives |
-| Diagram | No | A picture the AI draws itself, for steps, timelines and how things connect |
-| Your own photo or drawing | No | A file from your device, added when you write the post |
-| Picture | A picture model | An image made from a description |
-| Voice | A voice model | The text read aloud |
-| Video | A video model | A short film made from a description. It takes minutes |
-
-When the AI asks for a picture and its own model can see images, it looks at the finished picture once. If the picture does not show what was asked for, it is drawn a second time and the post says so.
-
-### Pictures, voice and video: choosing the models
-
-Each of the three needs its own kind of model. Add it under **Server → Providers** and set what it is for: **Pictures**, **Voice** or **Video**.
-
-Then open the Feed's settings button, **More settings**, and look under **Pictures, voice and video**.
-
-- **Pick a model for each kind.** **Automatic** uses the model of that kind you set up, and names it. If you have several, choose one. **Off** means no pictures, recordings or videos of that kind are made.
-- **Voice name:** which voice the voice model speaks with. Leave it empty for the model's usual voice.
-- **Limit:** up to 20 pictures, recordings and videos are made in a day, in the Feed and in chats together. Change the number under **Server → Settings → Feed**; 0 means no limit.
+| **Project news** | "You follow news about my project." | Every Monday at 9: "Search for news from the last week and write a summary with sources." |
 
 ## Notifications and installing as an app
 
 - **Notifications:** **Settings → Notifications → Enable on this device**. You are notified when:
   - an answer in one of your chats is ready or failed after you left the chat;
   - a tool needs your approval;
-  - a chat woke up by its alarm and finished its work, or could not finish it;
-  - the AI posted to your feed.
+  - a chat woke up by its alarm and finished its work, or could not finish it.
 
-  Tapping a notification opens the exact place: the answer in its chat, the post in the Feed. Under **What to notify me about** you switch each kind on or off. You are never notified about the page you are looking at.
+  Tapping a notification opens the exact place: the answer or the waiting tool in its chat. Under **What to notify me about** you switch each kind on or off. You are never notified about the page you are looking at.
 - **Install as an app:** use your browser's "Install" or "Add to Home Screen" option. On iPhone, add it to the Home Screen first, then enable notifications.
 
 Both need the site to be served over `https://`.
@@ -475,9 +388,17 @@ Every model has a kind that says what it is for:
 |---|---|
 | **Chat** | Answering in chats. The chip next to it says whether it accepts images (**Images** or **Text only**); click it if the guess is wrong |
 | **Embedding (memory search)** | Smart search in the memory. Which one is used is set under **Server → Settings** |
-| **Pictures**, **Voice**, **Video** | Pictures in chats, reading aloud, and what a Feed post can carry |
+| **Pictures** | Pictures the AI makes in a chat when you ask for one |
+| **Voice** | Reading an answer aloud (the speaker button under it) |
 
-The kind is guessed from the model's name when you add it. Change it in the list if it is wrong. A model or a whole provider can be disabled without deleting it.
+The kind is guessed from the model's name when you fetch the models from the provider; when you add a model by name, you choose it. Change it on the model's row if it is wrong. A model or a whole provider can be disabled without deleting it.
+
+**Pictures and voice.** There is nothing to choose anywhere else:
+
+- **Which model is used:** pictures are made with the first enabled model marked **Pictures**, and answers are read aloud with the first enabled model marked **Voice**. "First" is the order of this list: by provider name, then by model name. To use another one, disable the first or change what it is for.
+- **Voice name:** a voice model has a box on its row for the voice it speaks with, as the provider calls it (OpenAI: alloy, nova…; Gemini: Kore, Puck…). Leave it empty for the model's usual voice.
+- **Daily limit:** up to 20 pictures and recordings, counted together, are made in a day. Change the number under **Server → Settings → Pictures and voice**; 0 means no limit.
+- **No pictures in one chat:** switch **Pictures** off in that chat's **Tools** menu; see [Choose the tools for one chat](#choose-the-tools-for-one-chat).
 
 ### Usage and the token budget
 
@@ -497,7 +418,7 @@ When the budget is reached, the AI stops answering until the next day or month. 
 |---|---|
 | **Network** | Whether tool servers may be on this computer or its local network. Leave it off if you run tool servers there. AI providers are never checked, so Ollama on the same machine always works |
 | **Read-only links** | Whether read-only links to chats can be made at all |
-| **Feed** | How many pictures, recordings and videos the AI may make in a day |
+| **Pictures and voice** | How many pictures and recordings may be made in a day |
 | **Queue, tools & capacity** | Queued messages per chat, tool steps per reply, retries, how many replies are written at once, how long a tool waits for your approval, when a silent model is given up on, and the longest time for one reply |
 | **Backups** | How often a backup is made and how many are kept |
 | **Housekeeping** | How long the usage log is kept, and how many alarm wake-ups per chat |
@@ -507,9 +428,9 @@ When the budget is reached, the AI stops answering until the next day or month. 
 
 Click **Save settings** at the bottom of the page after a change.
 
-**Backups.** Knitnox makes a backup every day and keeps the newest seven. The **Backups** card shows when the last one ran and warns if it failed; **Back up now** makes one at once. A backup holds the database, the key that unlocks your saved API keys, and all uploaded files. Keep the backup folder on another disk than the data, or copy it elsewhere, so one broken disk cannot take both. If you update from a version of Knitnox that had several accounts, make a backup first and read "Update to a new version" in the [Install guide](/help/install).
+**Backups.** Knitnox makes a backup every day and keeps the newest seven. The **Backups** card shows when the last one ran and warns if it failed; **Back up now** makes one at once. A backup holds the database, the key that unlocks your saved API keys, and all uploaded files. Keep the backup folder on another disk than the data, or copy it elsewhere, so one broken disk cannot take both. If you update from a version of Knitnox that had several accounts or the Feed, make a backup first and read "Update to a new version" in the [Install guide](/help/install).
 
-**Housekeeping.** Old lines of the usage log, and the oldest alarm wake-ups of a chat that wakes up often, are removed after the limits on the **Housekeeping** card. Chats, the messages you wrote, memories, notes, tasks and posts are never removed this way.
+**Housekeeping.** Old lines of the usage log, and the oldest alarm wake-ups of a chat that wakes up often, are removed after the limits on the **Housekeeping** card. Chats, the messages you wrote, memories, notes and tasks are never removed this way.
 
 ## When something goes wrong
 

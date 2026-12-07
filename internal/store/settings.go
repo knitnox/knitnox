@@ -30,8 +30,8 @@ type Settings struct {
 	EmbedProviderID int64
 	EmbedModel      string
 	EmbedDimensions int // 0 = the model's own size
-	// Pictures, recordings and videos that may be made per day (0 = no limit).
-	FeedMediaDaily int
+	// Pictures and recordings that may be made in chats per day (0 = no limit).
+	MediaDaily int
 	// Read-only links: may a chat be shown to anyone who has its link, without an account?
 	ShareLinks bool
 }
@@ -54,7 +54,7 @@ func DefaultSettings() Settings {
 		BackupKeep:             7,
 		UsageKeepDays:          730,
 		AlarmRunsKeep:          300,
-		FeedMediaDaily:         20,
+		MediaDaily:             20,
 		ShareLinks:             true,
 	}
 }
@@ -122,8 +122,8 @@ func (s *Store) LoadSettings() (Settings, error) {
 			st.EmbedModel = v
 		case "share_links":
 			st.ShareLinks = v == "1"
-		case "feed_media_daily":
-			st.FeedMediaDaily = atoi(st.FeedMediaDaily)
+		case "media_daily":
+			st.MediaDaily = atoi(st.MediaDaily)
 		case "embed_dimensions":
 			st.EmbedDimensions = atoi(0)
 		}
@@ -154,7 +154,7 @@ func (s *Store) SaveSettings(st Settings) error {
 		"embed_provider_id":        strconv.FormatInt(st.EmbedProviderID, 10),
 		"embed_model":              st.EmbedModel,
 		"embed_dimensions":         strconv.Itoa(st.EmbedDimensions),
-		"feed_media_daily":         strconv.Itoa(st.FeedMediaDaily),
+		"media_daily":              strconv.Itoa(st.MediaDaily),
 		"share_links":              strconv.Itoa(b2i(st.ShareLinks)),
 	}
 	tx, err := s.DB.Begin()

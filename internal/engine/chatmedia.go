@@ -16,17 +16,18 @@ import (
 
 // Pictures and voice inside a chat
 //
-// Two things use the picture and voice models outside the Feed:
+// Two things use the picture and voice models:
 //
-//   - make_picture: a built-in tool for the AI in a person's own chat. The
+//   - make_picture: a built-in tool for the AI in a chat. The
 //     picture is saved like an upload and linked to the AI's message, so it is
 //     shown in the conversation, kept with the chat, backed up with it and
 //     deleted with it.
 //   - Read aloud: a person asks for one answer to be spoken. The recording is
 //     made once and kept on the message, so it plays again without a new call.
 //
-// Both use the models chosen on the Feed settings page ("Pictures, voice and
-// video") and share the Feed's daily limit for the server's models.
+// Each uses the first model of its kind under Server → Providers (a voice
+// model speaks with the voice set on it there), and both count toward one
+// daily limit (Server → Settings).
 
 const (
 	chatPictureTimeout = 4 * time.Minute
@@ -34,16 +35,23 @@ const (
 	speakMaxChars      = 4000 // what one speech request takes; longer answers are read up to here
 )
 
-// mediaLimitLeft reports an error when the user has used up today's
-// pictures, recordings and videos made with the server's models.
+// dayStart is the start of today in loc, as UTC database time.
+func dayStart(loc *time.Location) string {
+	if loc == nil {
+		loc = time.UTC
+	}
+	now := time.Now().In(loc)
+	return store.FormatTime(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc))
+}
+
+// mediaLimitLeft reports an error when today's pictures and recordings are used up.
 func (e *Engine) mediaLimitLeft(userID int64) error {
 	st, err := e.st.LoadSettings()
-	if err != nil || st.FeedMediaDaily <= 0 {
+	if err != nil || st.MediaDaily <= 0 {
 		return nil
 	}
-	since := feedDayStart(e.st.MustLocation(userID))
-	if used := e.st.FeedMediaSince(userID, since) + e.st.MadeMediaSince(userID, since); used >= st.FeedMediaDaily {
-		return fmt.Errorf("today's limit of %d pictures, recordings and videos made with the server's models is used up; it starts again tomorrow", st.FeedMediaDaily)
+	if used := e.st.MadeMediaSince(userID, dayStart(e.st.MustLocation(userID))); used >= st.MediaDaily {
+		return fmt.Errorf("today's limit of %d pictures and recordings is used up; it starts again tomorrow, and can be raised under Server → Settings", st.MediaDaily)
 	}
 	return nil
 }
@@ -66,20 +74,22 @@ func providerWords(err error) string {
 	return fmt.Sprintf("the provider said (%d): %s", he.Status, oneLine(said, 200))
 }
 
-// CanMakeInChat reports which chat media a user can have made right now.
-func (e *Engine) CanMakeInChat(userID int64) (picture, voice bool) {
-	kinds := e.FeedMediaKinds(userID)
-	return kinds[store.MediaImage], kinds[store.MediaVoice]
+// CanMakeInChat reports which chat media can be made right now: a model of
+// that kind is set up.
+func (e *Engine) CanMakeInChat() (picture, voice bool) {
+	img, _, _ := e.st.MediaModel(store.ModelImage)
+	speak, _, _ := e.st.MediaModel(store.ModelVoice)
+	return img != nil, speak != nil
 }
 
 const pictureNote = "\n\nYou can make pictures with the make_picture tool. Use it when the user asks for a picture, drawing, illustration or photo. " +
 	"The picture is shown to the user in the chat by itself; you do not get it back and cannot see it, so do not describe details you did not ask for."
 
-// addPictureTool gives the AI in a person's own chat a tool that makes a
-// picture with that person's picture model. It reports whether it was added.
+// addPictureTool gives the AI in a chat a tool that makes a picture with the
+// picture model. It reports whether it was added.
 func (e *Engine) addPictureTool(ts *toolset, tc *turnCtx) bool {
 	owner := tc.thread.OwnerUserID
-	if m, _, err := e.st.FeedMediaModel(owner, store.MediaImage); err != nil || m == nil {
+	if m, _, err := e.st.MediaModel(store.ModelImage); err != nil || m == nil {
 		return false
 	}
 	ts.addLocal("make_picture", "Make one picture with an image model and show it to the user in this chat. It takes up to a minute.",
@@ -98,9 +108,9 @@ func (e *Engine) addPictureTool(ts *toolset, tc *turnCtx) bool {
 			if tc.callMsgID == 0 {
 				return "Error: the picture could not be placed in the chat."
 			}
-			m, p, err := e.st.FeedMediaModel(owner, store.MediaImage) // again: it may have been changed since the run began
+			m, p, err := e.st.MediaModel(store.ModelImage) // again: it may have been changed since the run began
 			if err != nil || m == nil {
-				return "Error: no picture model is set up any more. The user can choose one under Feed → More settings → Pictures, voice and video."
+				return "Error: no picture model is set up any more. The user can add one under Server → Providers."
 			}
 			if err := e.mediaLimitLeft(owner); err != nil {
 				return "Error: " + err.Error() + ". Tell the user."
@@ -122,7 +132,7 @@ func (e *Engine) addPictureTool(ts *toolset, tc *turnCtx) bool {
 			if err != nil {
 				return "Error: the picture could not be saved: " + err.Error()
 			}
-			if _, err := e.st.AddMadeAttachment(tc.thread.ID, tc.callMsgID, owner, att, true); err != nil {
+			if _, err := e.st.AddMadeAttachment(tc.thread.ID, tc.callMsgID, owner, att); err != nil {
 				e.st.RemoveUploads([]store.NewAttachment{att})
 				return "Error: the picture could not be saved: " + err.Error()
 			}
@@ -164,7 +174,7 @@ func speakable(md string) string {
 }
 
 // SpeakMessage returns the recording of an AI answer, making it with the
-// asking user's voice model when there is none yet.
+// voice model when there is none yet.
 func (e *Engine) SpeakMessage(ctx context.Context, userID int64, msg *store.Message) (*store.Attachment, error) {
 	if a, err := e.st.MessageAudio(msg.ID); err == nil {
 		return a, nil
@@ -173,7 +183,7 @@ func (e *Engine) SpeakMessage(ctx context.Context, userID int64, msg *store.Mess
 	if text == "" {
 		return nil, errors.New("there is nothing to read in this answer")
 	}
-	m, p, err := e.st.FeedMediaModel(userID, store.MediaVoice)
+	m, p, err := e.st.MediaModel(store.ModelVoice)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +201,7 @@ func (e *Engine) SpeakMessage(ctx context.Context, userID int64, msg *store.Mess
 	cctx, cancel := context.WithTimeout(ctx, chatSpeakTimeout)
 	defer cancel()
 	media, err := llm.Speak(cctx, llm.MediaRequest{BaseURL: p.BaseURL, APIKey: p.APIKey, Model: m.Name, Prompt: text,
-		Voice: e.st.VoiceNameFor(userID, m)})
+		Voice: m.VoiceName})
 	if err != nil {
 		e.log.Warn("read aloud failed", "message", msg.ID, "err", err)
 		return nil, errors.New("the recording could not be made: " + providerWords(err))
@@ -203,7 +213,7 @@ func (e *Engine) SpeakMessage(ctx context.Context, userID int64, msg *store.Mess
 	if err != nil {
 		return nil, err
 	}
-	if _, err := e.st.AddMadeAttachment(msg.ThreadID, msg.ID, userID, att, true); err != nil {
+	if _, err := e.st.AddMadeAttachment(msg.ThreadID, msg.ID, userID, att); err != nil {
 		e.st.RemoveUploads([]store.NewAttachment{att})
 		return nil, err
 	}

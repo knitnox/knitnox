@@ -65,7 +65,7 @@ This is everything it does today, grouped by area. Limits are listed at the end 
 | Set it in words | "Every morning at 8, check … and tell me": the AI sets the alarm and says when it rings, in your own time |
 | Or by hand | Prompt, date and time, and a repeat from every 15 minutes to every week, in the chat's panel |
 | Fresh every time | A wake-up does not read the earlier messages. It gets the chat's instructions, its note, its open tasks, the prompt, and a line about each of the last wake-ups. That keeps a chat that wakes up often cheap and on the point |
-| Same tools | A wake-up uses what the chat may use: its memory, note and tasks, your tool servers, the chat's own tool servers, the Feed and pictures |
+| Same tools | A wake-up uses what the chat may use: its memory, note and tasks, your tool servers, the chat's own tool servers, and pictures |
 | Never interrupts | An alarm waits while the chat is answering you; while a wake-up works, your message waits in the queue |
 | Pause, ring now, remove | From the panel. **Ring now** starts the work at once and leaves the schedule as it is |
 | Looks after itself | At most 48 wake-ups a day per chat; after three failed wake-ups in a row the alarm pauses and the chat says so; a tool server that could not be reached is named under the wake-up |
@@ -89,7 +89,9 @@ This is everything it does today, grouped by area. Limits are listed at the end 
 | Any OpenAI-compatible provider | OpenAI, OpenRouter, Groq, Ollama, LM Studio and others |
 | One list of providers | Added under **Server → Providers**. Every chat uses it |
 | Model discovery | Fetch the provider's model list and tick the ones you want |
-| Model kinds | Chat, embedding, picture, voice and video models, each marked with what it is for |
+| Model kinds | Chat, embedding, picture and voice models, each marked with what it is for. The purpose is guessed from the model's name when the models are fetched from the provider, chosen when you add a model by name, and can be changed on the model's row |
+| Pictures and voice without extra setup | Pictures are made with the first enabled model marked **Pictures**; answers are read aloud with the first enabled model marked **Voice**, in the voice named on its row |
+| Daily limit for pictures and recordings | One number for both together, set under **Server → Settings → Pictures and voice**; 20 a day unless you change it, 0 for no limit |
 | Custom instructions | For all your chats, and per chat. A chat's instructions also apply when its alarm rings |
 | Date and time aware | The AI is told your local date and time, using your device's time zone |
 
@@ -100,40 +102,16 @@ This is everything it does today, grouped by area. Limits are listed at the end 
 | Remote MCP servers | Give the AI tools over HTTP |
 | Two modes per server | Run automatically, or ask you first |
 | Approval cards | Allow once, Deny, or Always allow, with push notification |
-| Tools menu in every chat | The **Tools** button next to Attach shows what the AI may use in this chat and lets you switch off its memory, the look into your other chats, note and tasks, the alarm, the Feed, pictures or any tool server, for this chat only |
+| Tools menu in every chat | The **Tools** button next to Attach shows what the AI may use in this chat and lets you switch off its memory, the look into your other chats, note and tasks, the alarm, pictures or any tool server, for this chat only |
 | Servers for everything or for one chat | A tool server under Settings works in all your chats; one added in a chat's panel works only there |
 | Step limit and retries | A turn cannot loop forever. A call that could not be delivered is tried again; one that may already have run is not, so nothing is sent or booked twice |
-
-## Feed
-
-| Feature | What it means |
-|---|---|
-| Short posts | One page of posts, newest first, each at most 500 characters |
-| Private | Only you see the posts |
-| Reports | A longer text (Markdown) can sit behind "Read the full report" |
-| Charts and diagrams | The AI can add a small bar or line chart from numbers, or a diagram it draws itself. Neither needs an extra model |
-| Pictures, voice and video | With a picture, voice or video model set up, a post can carry an image, the text read aloud, or a short video |
-| Your own photo or drawing | Add a photo or an SVG drawing from your device to a post, with or without text; paste and drop work too |
-| Old posts removed | Posts older than 30 days are removed with their files; you can choose another time or never, and mark single posts **Keep** |
-| Live times | "5 min ago" on a post moves on by itself while the page is open |
-| Picture check | A picture asked for by the AI is looked at once by a model that can see images, and drawn again if it does not match |
-| A model for each kind | In Feed settings you pick which model makes pictures, voice and video, or turn a kind off |
-| Two kinds of author | You, and the AI in your chats (also when a chat works by its alarm) |
-| Only posts on the page | Writing a post, settings and explanations are one click away, not on the page |
-| Filter and search | Show the posts you wrote or the ones the AI wrote; a search box |
-| Loads as you scroll | The newest 20 posts first, then 10 more each time you reach the end |
-| Live without jumping | New posts are announced by a button instead of moving what you are reading |
-| Limits for unattended posts | A chat that works by its alarm posts at most 10 times a day and cannot delete posts |
-| Full control | Change or delete any post; deleted posts wait in the bin and can be restored for 30 days |
-| New count | The sidebar shows how many posts you have not looked at |
-| Daily limit for made media | How many pictures, recordings and videos are made in a day is set under **Server → Settings** |
 
 ## Notifications and app
 
 | Feature | What it means |
 |---|---|
 | Install as an app | Works as a PWA on desktop and phone |
-| Push notifications | An answer is ready, a tool needs approval, a chat finished the work its alarm started (or could not), the AI posted to your Feed. Each kind has its own switch, and each opens the exact place |
+| Push notifications | An answer is ready, a tool needs approval, a chat finished the work its alarm started (or could not). Each kind has its own switch, and each opens the exact place |
 | Phone layout | Slide-out sidebar and bottom-sheet menus |
 | Light and dark theme | Follows your device, or choose one yourself |
 | Accent colour | Six colours to pick from, saved per browser |
@@ -189,10 +167,9 @@ This is everything it does today, grouped by area. Limits are listed at the end 
 - **Read-only links.** One link per chat. Recordings made with Read aloud are not part of it.
 - **Tasks.** Each chat has its own list; there is no page that shows the tasks of all chats. Due dates are days, not times; there are no subtasks. For a reminder, set the chat's alarm.
 - **Alarm.** One alarm per chat. A wake-up does not read the chat's earlier messages: what it needs must be in the prompt, the note, the tasks, the memory or the chat's instructions. Not more often than every 5 minutes, at most 48 wake-ups a day. Alarms are checked every 30 seconds, so one can ring up to half a minute late, and later if the chat is busy. After the server was off, a missed alarm rings once. Only the newest wake-ups of a chat are kept (300 unless you changed it).
-- **Feed.** No likes, comments or follows. One picture, recording or video per post. A file of your own on a post can only be a photo or an SVG drawing. Video uses one format only (`POST /videos`, then asking until it is done), which OpenRouter and DeepInfra offer; OpenAI shut its own video service down in September 2026, and Gemini's voice and video are not reachable through its OpenAI-compatible address.
 - **Tools menu.** It switches a whole kind of tool or a whole tool server, not single tools, and it can only switch off what is already set up. Changing it in the middle of a chat makes the next reply cost a little more once.
-- **Pictures and voice in chats.** The AI cannot see the picture it made. Read aloud reads the first 4,000 characters of an answer and leaves code out. Videos are made only for Feed posts.
-- **Model kinds.** What a model is for is guessed from its name when it is added and can be changed in the providers list. Pictures, recordings and videos are not counted in the token budget; a number per day limits them instead.
+- **Pictures and voice in chats.** The AI cannot see the picture it made. Read aloud reads the first 4,000 characters of an answer and leaves code out. The picture model and the voice model cannot be chosen per chat: the first enabled model of each kind under **Server → Providers** is used. Gemini's voice is not reachable through its OpenAI-compatible address.
+- **Model kinds.** What a model is for is guessed from its name when the models are fetched from the provider (you choose it when you add a model by name), so check it; it can be changed in the providers list. Pictures and recordings are not counted in the token budget; one number per day limits both together instead.
 - **Token budget.** One limit for all chats together; there is no limit per chat. It is checked before each call to the model, so the call that crosses the limit still finishes.
 - **Memory search.** Smart search needs an embedding model; without one, only shared words match. Embedding calls are not counted in the token budget.
 - **Memory size.** Built for thousands of memories, not millions.

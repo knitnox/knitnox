@@ -17,7 +17,7 @@ import (
 const maxToolOutput = 20000 // characters fed back to the model per tool call
 
 // toolset is the set of tools available during one run: MCP tools plus the
-// built-in tools (memory, note, tasks, alarm, feed), which run inside the engine.
+// built-in tools (memory, note, tasks, alarm, pictures), which run inside the engine.
 type toolset struct {
 	defs    []llm.Tool
 	routes  map[string]toolRoute // exposed name -> server + real name
@@ -48,8 +48,8 @@ var unsafeName = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
 // openTools builds the run's toolset: the chat's tool servers and the
 // built-in tools for what the chat keeps (memory, note, tasks, alarm) and for
-// the feed and pictures. A wake-up by the chat's alarm gets the same tools as
-// a turn the owner sent.
+// pictures. A wake-up by the chat's alarm gets the same tools as a turn the
+// owner sent.
 func (e *Engine) openTools(ctx context.Context, tc *turnCtx) (*toolset, error) {
 	ts := &toolset{routes: map[string]toolRoute{}, local: map[string]localTool{}}
 	// What the owner switched off for this chat in the Tools menu (web/tools.go).
@@ -78,14 +78,6 @@ func (e *Engine) openTools(ctx context.Context, tc *turnCtx) (*toolset, error) {
 	if !off[store.ToolAlarm] {
 		tc.alarmOn = true
 		e.addAlarmTools(ts, tc)
-	}
-	owner := tc.thread.OwnerUserID
-	if !off[store.ToolFeed] && e.st.FeedEnabled(owner) {
-		tc.feedOn, tc.feedMedia = true, e.feedMediaNote(owner)
-		if tc.alarm { // nobody is watching: a limit per day, and nothing is deleted
-			tc.feedDaily = store.FeedAlarmDaily
-		}
-		e.addFeedTools(ts, owner, store.FeedActor{Kind: store.FeedByAI, ThreadID: tc.thread.ID}, tc.feedDaily, !tc.alarm, tc.loc, tc.checkModel())
 	}
 	// Pictures count toward the daily limit for media.
 	if !off[store.ToolPictures] {

@@ -36,7 +36,7 @@ type Store struct {
 // them changes a database that is already in use, a copy of the database is
 // written next to it (CopyBefore), so that the step can be undone by hand.
 // The copy holds the database only: uploaded files are not in it.
-var keepBefore = map[string]bool{"020_single_user": true}
+var keepBefore = map[string]bool{"020_single_user": true, "021_no_feed": true}
 
 // CopyBefore is the file that holds the database as it was before the given
 // migration ran.
@@ -83,6 +83,7 @@ func (s *Store) migrate() error {
 		return err
 	}
 	sort.Strings(files)
+	var kept bool
 	var inUse int // migrations applied before this start: 0 on a new install
 	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&inUse); err != nil {
 		return err
@@ -96,10 +97,11 @@ func (s *Store) migrate() error {
 		if n > 0 {
 			continue
 		}
-		if keepBefore[version] && inUse > 0 {
+		if keepBefore[version] && inUse > 0 && !kept { // one copy per start: the first holds the oldest state
 			if err := s.keepCopy(version); err != nil {
 				return fmt.Errorf("%s deletes data, and the copy of the database that is kept first could not be written: %w", version, err)
 			}
+			kept = true
 		}
 		body, err := migrationFS.ReadFile(f)
 		if err != nil {

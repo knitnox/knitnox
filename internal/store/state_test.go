@@ -151,13 +151,13 @@ func TestMigrationToChatUnits(t *testing.T) {
 		t.Fatalf("alice's own servers = %+v", shared)
 	}
 	off := s.ThreadToolsOff(3)
-	if off[ToolServerKey(1)] || !off[ToolServerKey(2)] || off[ToolFeed] || off[ToolChats] || !off[ToolPictures] {
+	if off[ToolServerKey(1)] || !off[ToolServerKey(2)] || off[ToolChats] || !off[ToolPictures] {
 		t.Fatalf("switches of the first agent's chat = %v", off)
 	}
 	if used, _ := s.ThreadMCPServers(w); len(used) != 3 { // off-switches are applied by the engine, not here
 		t.Fatalf("servers within reach of the chat = %+v", used)
 	}
-	if off := s.ThreadToolsOff(4); !off[ToolFeed] || !off[ToolChats] || !off[ToolServerKey(1)] || !off[ToolServerKey(2)] {
+	if off := s.ThreadToolsOff(4); off["feed"] || !off[ToolChats] || !off[ToolServerKey(1)] || !off[ToolServerKey(2)] {
 		t.Fatalf("switches of the second agent's chat = %v", off)
 	}
 	if off := s.ThreadToolsOff(1); len(off) != 2 || !off[ToolMemory] || !off[ToolChats] {
@@ -166,14 +166,11 @@ func TestMigrationToChatUnits(t *testing.T) {
 	if g, _ := s.ListThreadServers(2); len(g) != 1 || g[0].Name != "Wiki" {
 		t.Fatalf("the group's servers = %+v", g)
 	}
-	posts, _, err := s.ListFeed(1, FeedFilter{View: FeedViewMine, Limit: 10})
-	if err != nil || len(posts) != 2 {
-		t.Fatalf("feed = %+v, %v", posts, err)
-	}
-	for _, p := range posts {
-		if p.ID == 1 && (p.CreatedBy != FeedByAI || p.SourceThreadID != 3 || p.SourceTitle != "Watcher") {
-			t.Fatalf("the agent's post = %+v", p)
-		}
+	// The Feed went later, with its posts (migration 021).
+	var feedTables int
+	s.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'feed%'`).Scan(&feedTables)
+	if feedTables != 0 {
+		t.Fatalf("%d tables or indexes of the Feed are left", feedTables)
 	}
 
 	// The Plan Book.
@@ -236,9 +233,6 @@ func TestMigrationToChatUnits(t *testing.T) {
 		t.Fatalf("%d broken references after the migration", n)
 	}
 	// The app still writes where the old tables were referenced.
-	if _, err := s.CreateFeedPost(1, FeedPostInput{Body: "After the move."}, FeedActor{Kind: FeedByAI, ThreadID: 3}); err != nil {
-		t.Fatalf("posting to the feed: %v", err)
-	}
 	if err := s.CreateThreadMCPServer(w, "More", "https://more.example/mcp", "", ApprovalAuto); err != nil {
 		t.Fatalf("adding a server to a chat: %v", err)
 	}

@@ -17,7 +17,6 @@
   </div>
 
   <nav class="sb-nav" aria-label="Main">
-    <a href="/feed" class="sb-link{{if eq .Nav "feed"}} is-active{{end}}"{{if eq .Nav "feed"}} aria-current="page"{{end}}>{{template "i-feed"}}<span>Feed</span>{{if .FeedNew}}<span class="sb-count" title="{{.FeedNew}} new post{{if ne .FeedNew 1}}s{{end}}">{{.FeedNew}}</span>{{end}}</a>
     <a href="/settings" class="sb-link{{if eq .Nav "settings"}} is-active{{end}}"{{if eq .Nav "settings"}} aria-current="page"{{end}}>{{template "i-settings"}}<span>Settings</span></a>
     <a href="/help" class="sb-link{{if eq .Nav "help"}} is-active{{end}}"{{if eq .Nav "help"}} aria-current="page"{{end}}>{{template "i-bulb"}}<span>Help &amp; guides</span></a>
     <a href="/admin" class="sb-link{{if eq .Nav "admin"}} is-active{{end}}"{{if eq .Nav "admin"}} aria-current="page"{{end}}>{{template "i-server"}}<span>Server</span></a>
@@ -94,7 +93,6 @@
     <div class="palette-list" id="palette-list" role="listbox" aria-label="Results">
       <div class="pal-label">Go to</div>
       <a class="pal-item" role="option" href="/" data-k="home start">{{template "i-new"}}<span><b>New chat</b><small>Start a fresh conversation</small></span></a>
-      <a class="pal-item" role="option" href="/feed" data-k="posts news updates timeline reports summary what happened">{{template "i-feed"}}<span><b>Feed</b><small>Short posts from you and the AI in your chats, newest first</small></span></a>
       <a class="pal-item" role="option" href="/settings" data-k="account profile password username">{{template "i-settings"}}<span><b>Settings</b><small>Your account and how Knitnox behaves</small></span></a>
       <a class="pal-item" role="option" href="/settings#appearance" data-k="theme dark light colour color accent look">{{template "i-eye"}}<span><b>Appearance</b><small>Light or dark theme, accent colour</small></span></a>
       <a class="pal-item" role="option" href="/settings#tools" data-k="mcp servers connect plugins integrations">{{template "i-plug"}}<span><b>Tools (MCP servers)</b><small>Connect tools the AI can use</small></span></a>
@@ -205,7 +203,7 @@
               hx-post="{{$.Base}}/providers/{{.ID}}/models" hx-target="#providers" hx-swap="outerHTML">
           <input type="hidden" name="_csrf" value="{{$.CSRF}}">
           <label>Model ID <input name="name" placeholder="e.g. gpt-4o-mini" required></label>
-          <label>What it is for <small class="muted">chat models answer in chats; the others are used by the memory of chats and by the Feed</small>
+          <label>What it is for <small class="muted">chat models answer in chats; an embedding model makes the memory's search smarter; a picture model draws in chats; a voice model reads answers aloud</small>
             <select name="kind" data-kind-pick>{{range modelKinds}}<option value="{{.}}">{{kindLabel .}}</option>{{end}}</select></label>
           <label data-kind-only="voice" hidden>Voice name <small class="muted">which voice it speaks with, as the provider calls it (OpenAI: alloy, nova… Gemini: Kore, Puck…); leave empty for the model's usual voice</small>
             <input name="voice_name" maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false"></label>

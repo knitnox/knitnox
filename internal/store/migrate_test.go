@@ -315,12 +315,6 @@ func TestMigrationToSingleUser(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("%d settings of the multi-user time left", n)
 	}
-	s.DB.QueryRow(`SELECT COUNT(*) FROM feed_posts WHERE visibility = 'private' AND user_id = 3`).Scan(&n)
-	var all int
-	s.DB.QueryRow(`SELECT COUNT(*) FROM feed_posts`).Scan(&all)
-	if n != 1 || all != 1 {
-		t.Fatalf("feed: %d private posts of hers, %d in all", n, all)
-	}
 	s.DB.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&n)
 	if n != 1 {
 		t.Fatalf("%d sessions left", n)
@@ -434,5 +428,65 @@ func TestCopyBeforeSingleUser(t *testing.T) {
 	n.Close()
 	if _, err := os.Stat(CopyBefore(fresh, "020_single_user")); !os.IsNotExist(err) {
 		t.Fatalf("a new install kept a copy: %v", err)
+	}
+}
+
+// The Feed is removed with its posts and settings; what chats still use of it
+// stays: the daily limit under its new name, and the picture and voice models.
+func TestMigrationRemovesTheFeed(t *testing.T) {
+	s := oldDatabase(t, "021", func(must func(q string, args ...any), box *secret.Box) {
+		must(`INSERT INTO users(id, username, password_hash, role) VALUES (1, 'alice', 'x', 'admin')`)
+		must(`INSERT INTO providers(id, name, base_url) VALUES (1, 'P', 'https://p.example/v1')`)
+		must(`INSERT INTO models(id, provider_id, name, kind) VALUES (1, 1, 'chatty', 'chat'), (2, 1, 'painter', 'image'), (3, 1, 'speaker', 'voice'), (4, 1, 'filmer', 'video')`)
+		must(`INSERT INTO threads(id, owner_user_id, title) VALUES (1, 1, 'Trip')`)
+		must(`INSERT INTO models(id, provider_id, name, kind, voice_name) VALUES (5, 1, 'whisperer', 'voice', 'alloy')`)
+		must(`INSERT INTO feed_settings(user_id, ai_enabled, image_model_id, video_model_id, voice_model_id, voice_name) VALUES (1, 1, 2, 4, 3, 'Kore')`)
+		must(`INSERT INTO feed_posts(id, user_id, body, source_thread_id) VALUES (1, 1, 'A post.', 1), (2, 1, 'Another.', NULL)`)
+		must(`INSERT INTO thread_tools_off(thread_id, key) VALUES (1, 'feed'), (1, 'memory')`)
+		must(`INSERT INTO settings(key, value) VALUES ('feed_media_daily', '7'), ('queue_max', '5')`)
+	})
+	var n int
+	s.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'feed%'`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d tables or indexes of the Feed are left", n)
+	}
+	st, err := s.LoadSettings()
+	if err != nil || st.MediaDaily != 7 || st.QueueMax != 5 {
+		t.Fatalf("settings = %+v, %v", st, err)
+	}
+	s.DB.QueryRow(`SELECT COUNT(*) FROM settings WHERE key LIKE 'feed%'`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d settings of the Feed are left", n)
+	}
+	if off := s.ThreadToolsOff(1); len(off) != 1 || !off[ToolMemory] {
+		t.Fatalf("the chat's switches = %v", off)
+	}
+	if m, _, err := s.MediaModel(ModelImage); err != nil || m == nil || m.Name != "painter" {
+		t.Fatalf("the picture model = %+v, %v", m, err)
+	}
+	// The voice typed in the Feed's settings is now on the voice model chosen there, and on no other.
+	if m, _, err := s.MediaModel(ModelVoice); err != nil || m == nil || m.Name != "speaker" || m.VoiceName != "Kore" {
+		t.Fatalf("the voice model = %+v, %v", m, err)
+	}
+	if m, err := s.ModelByID(5); err != nil || m.VoiceName != "alloy" {
+		t.Fatalf("the other voice model = %+v, %v", m, err)
+	}
+	s.DB.QueryRow(`SELECT COUNT(*) FROM models`).Scan(&n)
+	if n != 4 {
+		t.Fatalf("%d models, want 4: the video model has no use any more", n)
+	}
+	if th, err := s.ThreadByID(1); err != nil || th.Title != "Trip" {
+		t.Fatalf("the chat a post came from = %+v, %v", th, err)
+	}
+	brokenReferences(t, s)
+
+	// The posts are in the copy that was kept first.
+	old, err := sql.Open("sqlite", "file:"+filepath.ToSlash(CopyBefore(s.path, "021_no_feed"))+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if err := old.QueryRow(`SELECT COUNT(*) FROM feed_posts`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("posts in the copy from before: %d, %v", n, err)
 	}
 }

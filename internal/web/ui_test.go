@@ -61,17 +61,17 @@ func TestNavigationAndGettingStarted(t *testing.T) {
 	}
 
 	// The current page is marked in the sidebar.
-	if page := alice.get("/feed"); !strings.Contains(page, `href="/feed" class="sb-link is-active" aria-current="page"`) {
-		t.Error("the Feed link is not marked as current")
+	if page := alice.get("/admin/usage"); !strings.Contains(page, `href="/admin" class="sb-link is-active" aria-current="page"`) {
+		t.Error("the Server link is not marked as current")
 	}
 
 	// The chat is the only unit: no pages of their own for agents, tasks or memory.
-	for _, gone := range []string{`href="/agents`, `href="/plan`, `href="/memory`, `href="/store`, "Plan Book", "Your agents"} {
+	for _, gone := range []string{`href="/agents`, `href="/plan`, `href="/memory`, `href="/store`, `href="/feed`, "Plan Book", "Your agents", ">Feed<"} {
 		if strings.Contains(home, gone) {
 			t.Errorf("home still offers %q", gone)
 		}
 	}
-	for _, gone := range []string{"/agents", "/agents/new", "/store", "/plan", "/plan/settings", "/memory", "/memory/things", "/memory/settings"} {
+	for _, gone := range []string{"/agents", "/agents/new", "/store", "/plan", "/plan/settings", "/memory", "/memory/things", "/memory/settings", "/feed", "/feed/settings", "/feed/p/1"} {
 		if code := alice.getStatus(gone); code != http.StatusNotFound {
 			t.Errorf("GET %s = %d, want 404", gone, code)
 		}

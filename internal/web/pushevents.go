@@ -7,18 +7,16 @@ import (
 	"strings"
 
 	"knitnox/internal/engine"
-	"knitnox/internal/hub"
 	"knitnox/internal/store"
 )
 
 // What a person can be notified about. Each kind has a switch under
 // Settings → Notifications; all are on until switched off. Every notification
-// opens the exact place it is about: the answer in its chat, the post in the Feed.
+// opens the exact place it is about: the chat, at the answer or the approval.
 const (
 	pushReply    = "reply"    // an answer in one of your chats is ready, or failed
 	pushApproval = "approval" // a tool waits for your yes or no
 	pushAlarm    = "agent"    // a chat woke up by its alarm and finished, or could not (the key is from when agents did this, so an earlier choice still counts)
-	pushFeed     = "feed"     // a new post in your feed that you did not write
 )
 
 type pushKindView struct {
@@ -30,10 +28,9 @@ var pushKinds = []pushKindView{
 	{Key: pushReply, Label: "Answers in my chats", Hint: "An answer is ready, or it failed, after you left the chat."},
 	{Key: pushApproval, Label: "Tool approvals", Hint: "The AI wants to run a tool and waits for your yes or no."},
 	{Key: pushAlarm, Label: "Alarms", Hint: "A chat woke up by its alarm and finished its work, or could not finish it."},
-	{Key: pushFeed, Label: "Feed", Hint: "The AI posted to your feed."},
 }
 
-// The kinds a person switched off are kept as one line of text, "feed,agent".
+// The kinds that are switched off are kept as one line of text, "reply,agent".
 func pushOffKey(userID int64) string { return "push_off:" + strconv.FormatInt(userID, 10) }
 
 func (s *Server) pushWanted(userID int64, kind string) bool {
@@ -137,19 +134,4 @@ func (s *Server) onApproval(ev engine.ApprovalEvent) {
 		Body:  fmt.Sprintf("Knitnox wants to run %s on %s. Open the chat to allow or deny it.", ev.ToolName, ev.ServerName),
 		URL:   fmt.Sprintf("/t/%d#approval-%d", ev.ThreadID, ev.ApprovalID), Tag: fmt.Sprintf("approval-%d", ev.ApprovalID),
 	})
-}
-
-// feedOpen reports whether the Feed page is open right now.
-func (s *Server) feedOpen(userID int64) bool { return s.isWatching(hub.FeedUser(userID), userID) }
-
-// onFeedPost tells you about a post the AI put on the feed. It opens the Feed
-// at the post.
-func (s *Server) onFeedPost(ev engine.FeedEvent) {
-	if ev.By.Kind != store.FeedByUser && !s.feedOpen(ev.UserID) &&
-		!(ev.By.ThreadID != 0 && s.isWatching(ev.By.ThreadID, ev.UserID)) { // asked for in a chat that is open: the answer says so
-		if p, err := s.st.FeedPostByID(ev.UserID, ev.PostID); err == nil {
-			s.pushKind(ev.UserID, pushFeed, pushPayload{Title: "New post in your feed", Body: preview(p.Body, 140),
-				URL: fmt.Sprintf("/feed#fp-%d", p.ID), Tag: fmt.Sprintf("feed-%d", p.ID)})
-		}
-	}
 }

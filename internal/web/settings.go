@@ -372,3 +372,31 @@ func (s *Server) mcpTest(w http.ResponseWriter, r *http.Request) {
 	}
 	fmt.Fprintf(w, "OK: %d tools: %s", len(tools), templateEscape(strings.Join(names, ", ")))
 }
+
+// ---- what a model is for (Server → Providers) ----
+
+func (s *Server) adminModelKind(w http.ResponseWriter, r *http.Request) {
+	kind := r.FormValue("kind")
+	if !store.ValidModelKind(kind) {
+		s.errorPage(w, r, http.StatusBadRequest, "Unknown kind of model.")
+		return
+	}
+	s.modelAction(w, r, func(id int64) error { return s.st.SetModelKind(id, kind) })
+}
+
+// adminModelVoice sets the voice a voice model speaks with.
+func (s *Server) adminModelVoice(w http.ResponseWriter, r *http.Request) {
+	name := r.FormValue("voice_name")
+	s.modelAction(w, r, func(id int64) error { return s.st.SetModelVoiceName(id, name) })
+}
+
+// modelKindWords is what the kinds are called on the page.
+var modelKindWords = map[string]string{store.ModelChat: "Chat", store.ModelEmbedding: "Embedding (memory search)",
+	store.ModelImage: "Pictures", store.ModelVoice: "Voice"}
+
+func modelKindLabel(kind string) string {
+	if w := modelKindWords[kind]; w != "" {
+		return w
+	}
+	return kind
+}

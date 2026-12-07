@@ -475,7 +475,7 @@
       {{with .AlarmForm}}
       <form class="stack sm" hx-post="/t/{{$.Thread.ID}}/alarm" hx-target="#panel">
         <label>What should the AI do when it rings? <small class="muted">it will not see the earlier messages, so say everything it needs</small>
-          <textarea name="prompt" rows="3" maxlength="2000" required placeholder="e.g. Look for news about our project and post a short summary to my feed.">{{.Prompt}}</textarea></label>
+          <textarea name="prompt" rows="3" maxlength="2000" required placeholder="e.g. Look for news about our project and write a short summary here.">{{.Prompt}}</textarea></label>
         <label>When <small class="muted">your time ({{.Zone}})</small>
           <input type="datetime-local" name="at" value="{{.At}}" min="{{.Min}}" max="{{.Max}}" required></label>
         <label>Repeat

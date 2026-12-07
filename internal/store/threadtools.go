@@ -13,7 +13,6 @@ const (
 	ToolChats    = "chats"  // reading the memory of the owner's other chats
 	ToolTasks    = "tasks"  // the chat's note and task list
 	ToolAlarm    = "alarm"  // the AI setting the chat's alarm
-	ToolFeed     = "feed"
 	ToolPictures = "pictures"
 )
 
@@ -25,7 +24,7 @@ var ErrBadToolKey = errors.New("unknown tool")
 
 func validToolKey(key string) bool {
 	switch key {
-	case ToolMemory, ToolChats, ToolTasks, ToolAlarm, ToolFeed, ToolPictures:
+	case ToolMemory, ToolChats, ToolTasks, ToolAlarm, ToolPictures:
 		return true
 	}
 	rest, ok := strings.CutPrefix(key, "mcp:")

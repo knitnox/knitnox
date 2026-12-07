@@ -14,27 +14,43 @@ var AllowedAudioTypes = map[string]string{
 }
 
 // AddMadeAttachment links a file an AI model made (already written with
-// SaveUpload) to a message. shared says a model of the server made it, which
-// counts toward the person's daily media limit.
-func (s *Store) AddMadeAttachment(threadID, messageID, userID int64, a NewAttachment, shared bool) (int64, error) {
-	made := 1
-	if shared {
-		made = 2
-	}
+// SaveUpload) to a message. Such a file counts toward the daily limit for
+// pictures and recordings. (made = 2; 1 is on old rows, from a time when a
+// file made with a personal API key did not count.)
+func (s *Store) AddMadeAttachment(threadID, messageID, userID int64, a NewAttachment) (int64, error) {
 	res, err := s.DB.Exec(`INSERT INTO attachments(thread_id, message_id, user_id, file_name, orig_name, mime, size, kind, text, made)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?)`, threadID, messageID, userID, a.FileName, a.OrigName, a.Mime, a.Size, a.Kind, made)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 2)`, threadID, messageID, userID, a.FileName, a.OrigName, a.Mime, a.Size, a.Kind)
 	if err != nil {
 		return 0, err
 	}
 	return res.LastInsertId()
 }
 
-// MadeMediaSince counts the pictures and recordings made in chats for a user
-// with the server's models since a time.
+// MadeMediaSince counts the pictures and recordings made in chats since a time.
 func (s *Store) MadeMediaSince(userID int64, since string) int {
 	var n int
 	s.DB.QueryRow(`SELECT COUNT(*) FROM attachments WHERE user_id = ? AND made = 2 AND created_at >= ?`, userID, since).Scan(&n)
 	return n
+}
+
+// MediaModel returns the model that makes pictures (ModelImage) or reads
+// aloud (ModelVoice), with its provider: the first enabled model of that kind
+// in the order of Server → Providers (provider name, then model name).
+// nil, nil, nil = there is none.
+func (s *Store) MediaModel(kind string) (*Model, *Provider, error) {
+	opts, err := s.KindModelOptions(kind)
+	if err != nil || len(opts) == 0 {
+		return nil, nil, err
+	}
+	m, err := s.ModelByID(opts[0].ModelID)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := s.ProviderByID(m.ProviderID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return m, p, nil
 }
 
 // MessageAudio returns the recording of a message, if one was made.
@@ -59,5 +75,5 @@ func (s *Store) ThreadMessage(threadID, messageID int64) (*Message, error) {
 	return &msgs[0], nil
 }
 
-// ErrNoMediaModel is returned when no model of the needed kind is set up for the user.
+// ErrNoMediaModel is returned when no model of the needed kind is set up.
 var ErrNoMediaModel = errors.New("no model is set up for this")

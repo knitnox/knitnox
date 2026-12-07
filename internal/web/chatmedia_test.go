@@ -121,7 +121,7 @@ func TestMadePictureIsShownInTheChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := a.st.AddMadeAttachment(tid, aiID, alice.id, att, true)
+	id, err := a.st.AddMadeAttachment(tid, aiID, alice.id, att)
 	if err != nil {
 		t.Fatal(err)
 	}

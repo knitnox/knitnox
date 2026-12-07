@@ -49,13 +49,6 @@ type ApprovalEvent struct {
 	ToolName, ServerName        string
 }
 
-// FeedEvent is passed to the OnFeedPost hook when a post is added to a feed.
-type FeedEvent struct {
-	UserID, PostID int64 // whose feed, which post
-	Public         bool  // unused since there is one person (always false)
-	By             store.FeedActor
-}
-
 type Engine struct {
 	st  *store.Store
 	hub *hub.Hub
@@ -64,15 +57,12 @@ type Engine struct {
 	// Optional hooks, called in their own goroutine (used for push notifications).
 	OnRunFinished func(RunEvent)
 	OnApproval    func(ApprovalEvent)
-	OnFeedPost    func(FeedEvent)
 	// ApprovalTimeout overrides the setting when > 0 (tests).
 	ApprovalTimeout time.Duration
 	// runLimit, when set, replaces the length of the per-run time limit (tests).
 	runLimit func(time.Duration) time.Duration
 	// beforeRun is called before every run (tests use it to make a run panic).
 	beforeRun func(*store.Run)
-	// VideoPoll is how often a video being made is looked at (0 = every 5 seconds; tests shorten it).
-	VideoPoll time.Duration
 
 	baseCtx context.Context
 	stopAll context.CancelFunc
@@ -123,9 +113,6 @@ func (e *Engine) Start() error {
 		netguard.SetBlockPrivate(st.BlockPrivateURLs)
 	}
 	if err := e.st.RecoverAfterRestart(); err != nil {
-		return err
-	}
-	if err := e.st.FailPendingFeedMedia(); err != nil {
 		return err
 	}
 	ids, err := e.st.ThreadsWithPendingRuns()

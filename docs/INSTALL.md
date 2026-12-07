@@ -152,10 +152,22 @@ What happens at that first start:
 
 - **One account stays:** the oldest admin account that is not disabled. If there is none, the oldest admin account; if there is none, the oldest account.
 - **The groups that account was in become its ordinary chats.** Their memory, note and tasks stay with the chat. Each message keeps who wrote it, as `[name]: ` in front of the text.
-- **Every other account is deleted**, with its chats, memory, feed posts, keys and settings.
+- **Every other account is deleted**, with its chats, memory, keys and settings.
 - **Providers:** the ones that account added for itself join the others in the one list under **Server → Providers**.
-- **Feed:** all posts become private.
 - **Memory search:** the embedding model that account chose becomes the setting under **Server → Settings**.
+- **Feed:** it is removed with all posts, of every account; see the next section.
+
+### Coming from a version with the Feed
+
+Knitnox no longer has the Feed, and it no longer makes videos. If your Knitnox had the Feed, the first start of the new version deletes **all posts**, the Feed's settings and every model marked **Video**, and **this cannot be undone**. To keep the posts, make a backup first, **with the old version**, and keep it, as described above. Do not make that backup with the new program: it changes the database as soon as it starts, also for `knitnox backup`.
+
+As a last resort, the new version keeps the database as it was in `data/knitnox-before-021_no_feed.db` before it changes anything. Only one such file is written per start: if you come from a version with several accounts, you get `data/knitnox-before-020_single_user.db` only, and it also holds the posts. The file holds the text only, not pictures and recordings; delete it when you are sure you do not need it.
+
+What else changes at that first start:
+
+- **Files of posts:** the pictures, recordings and videos that belonged to posts are in the folder `data/feedmedia`. Knitnox no longer reads that folder or backs it up, and it does not delete it. Delete it by hand when you do not need it.
+- **Pictures in chats and Read aloud stay.** They are no longer set up in the Feed's settings: Knitnox uses the first enabled model marked **Pictures** and the first enabled model marked **Voice** under **Server → Providers**, and a voice model's voice name is typed on its row there. A voice name you typed in the Feed's settings is kept: it is written onto the voice model. The models you chose there are not kept; if the first one is not the one you want, switch it off or change what it is for.
+- **The daily limit** you set for the Feed's pictures and recordings is kept. It is now **Pictures and recordings per day** under **Server → Settings → Pictures and voice**.
 
 ## When something goes wrong
 

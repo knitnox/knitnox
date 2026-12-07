@@ -491,7 +491,7 @@ kbd { font: 500 var(--fs-xs) var(--font); color: var(--faint); border: 1px solid
 @media (hover: hover) { .load-earlier:hover { background: var(--bg-subtle); color: var(--fg); } }
 .summary-divider { display: flex; align-items: center; gap: 12px; margin: -8px 0 28px; font-size: var(--fs-xs); color: var(--faint); text-transform: uppercase; letter-spacing: .04em; }
 .summary-divider::before, .summary-divider::after { content: ""; flex: 1; border-top: 1px dashed var(--border-2); }
-.msg.is-target, .feed-post.is-target, .approval.is-target { animation: target 2.4s var(--ease); }
+.msg.is-target, .approval.is-target { animation: target 2.4s var(--ease); }
 @keyframes target { 0%, 60% { background: var(--accent-soft); box-shadow: 0 0 0 8px var(--accent-soft); border-radius: var(--r); } }
 
 /* context meter in the top bar */
@@ -1089,8 +1089,6 @@ main:focus, main:focus-visible { outline: none; }
 .sb-link .i { color: var(--muted); }
 .sb-link.is-active { background: var(--bg); color: var(--fg); box-shadow: var(--shadow-sm); }
 .sb-link.is-active .i { color: var(--accent-text); }
-.sb-count { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent-soft-2); color: var(--accent-text);
-  font-size: var(--fs-xs); font-weight: 600; line-height: 20px; text-align: center; }
 @media (hover: hover) { .sb-search:hover { border-color: var(--border-2); color: var(--fg); } }
 
 /* ---------- chat: my messages carry the accent ---------- */
@@ -1311,176 +1309,12 @@ main:focus, main:focus-visible { outline: none; }
 }
 
 /* =========================================================================
-   Small pieces the Feed uses: a "when" row of chips, the find box, the bin note
+   Server: what a model is for, and the daily limit for pictures and recordings
    ========================================================================= */
-.sb-link .sb-count { margin-left: auto; }
-.pick-when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.pick-when legend { float: left; display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; padding: 0; font-size: var(--fs-sm); font-weight: 500; color: var(--fg-2); }
-.pick-when legend .i { width: 15px; height: 15px; color: var(--muted); flex-shrink: 0; }
-.pick-chip { position: relative; display: inline-flex; flex-direction: row; gap: 0; cursor: pointer; }
-.pick-chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.pick-chip span { display: inline-flex; align-items: center; height: 32px; padding: 0 13px; border-radius: 99px; border: 1px solid var(--border);
-  background: var(--bg); color: var(--fg-2); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; transition: background .12s, border-color .12s, color .12s; }
-.pick-chip input:checked + span { background: var(--accent-soft-2); border-color: var(--accent); color: var(--accent-text); }
-.pick-chip input:focus-visible + span { box-shadow: 0 0 0 3px var(--accent-ring); }
-@media (hover: hover) { .pick-chip:hover input:not(:checked) + span { border-color: var(--accent); color: var(--accent-text); } }
-
-.feed-filter > summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.feed-filter .menu a > span { min-width: 0; overflow-wrap: anywhere; }
-
-.find-box input { min-height: 34px !important; padding: 4px 12px !important; width: 190px !important; font-size: var(--fs-md); border-radius: 99px !important; }
-.bin-note { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
-.bin-note .hint { flex: 1; min-width: 200px; } /* no entrance animation: the list is redrawn after every click, and it would jump each time */
 .menu small { margin-left: auto; padding-left: 12px; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }
-
-@media (max-width: 640px) { /* min-width: a long project name must not push the box out of the card */
-  .find-box, .find-box input { width: 100% !important; }
-}
-
-/* =========================================================================
-   Feed: short posts from the user and the AI
-   ========================================================================= */
-
-/* One row of controls above the posts. Everything else lives behind a button, so the page is the posts. */
-.feed-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px; margin-bottom: var(--gap-head); }
-.feed-top .seg-links { margin-bottom: 0; }
-.feed-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.feed-tools .btn { min-height: 36px; }
-.feed-filter > summary { gap: 6px; max-width: 170px; }
-.feed-filter > summary .i { width: 14px; height: 14px; color: var(--muted); }
-.feed-filter > summary.is-set { border-color: var(--accent); color: var(--accent-text); background: var(--accent-soft); }
-.feed-filter > summary.is-set .i { color: currentColor; }
-.feed-tools .menu a[aria-current] { background: var(--accent-soft-2); color: var(--accent-text); }
-.feed-find input { width: 150px !important; }
-.feed-lead { margin-bottom: 12px; }
-
-/* the box that writes a post: closed until "New post" is pressed */
-.feed-add { padding: 16px 18px 14px; margin-bottom: 16px; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
-.feed-add-head { margin-bottom: 8px; }
-.feed-add-head label { font-size: var(--fs-lg); font-weight: 600; color: var(--fg); }
-.feed-add textarea[name=body] { font-size: var(--fs-lg); }
-.feed-add .advanced { margin-top: 8px; }
-.feed-add .advanced textarea { margin-top: 4px; }
-.feed-media-pick { margin-top: 12px; }
-.feed-own { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
-.feed-own .btn .i { width: 15px; height: 15px; }
-.feed-own-shown { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 6px 6px 6px; border: 1px solid var(--border); border-radius: var(--r); background: var(--bg-subtle); }
-.feed-own-shown[hidden] { display: none; }
-.feed-own-shown img { width: 56px; height: 56px; object-fit: cover; border-radius: var(--r-sm); background: #ffffff; flex-shrink: 0; }
-.feed-own-name { min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); color: var(--fg-2); }
-.feed-add.has-own [data-own-pick], .feed-add.has-own [data-own-hint], .feed-add.has-photo [data-own-hides] { display: none !important; }
-.feed-media-prompt { display: none; margin-top: 10px; }
-.feed-add:has([name=media][value=image]:checked) .feed-media-prompt,
-.feed-add:has([name=media][value=video]:checked) .feed-media-prompt { display: flex; }
-.feed-add-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
-.feed-add-foot > .hint { display: inline-flex; align-items: center; gap: 6px; }
-.feed-add-foot > .hint .i { width: 14px; height: 14px; }
-.feed-add-foot > .row { margin-left: auto; }
-
-/* "3 new posts": floats above the list and takes no room, so nothing moves when it appears */
-.feed-new-dock { position: sticky; top: 10px; z-index: 20; height: 0; display: flex; justify-content: center; pointer-events: none; }
-.feed-new { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 16px 0 12px; border: 0; border-radius: 99px; pointer-events: auto;
-  background: var(--accent); color: var(--accent-fg); font-size: var(--fs-md); font-weight: 600; cursor: pointer; box-shadow: var(--shadow-lg); animation: rise .2s var(--ease); }
-.feed-new .i { width: 15px; height: 15px; }
-@media (hover: hover) { .feed-new:hover { background: var(--accent-hover); } }
-
-.feed-list { display: flex; flex-direction: column; gap: 12px; }
-.feed-list > .empty-card:not(:only-child) { display: none; }
-.feed-empty { padding: 44px 24px; }
-.feed-start { margin-top: 22px; text-align: left; width: 100%; }
-.feed-start li .btn { margin-top: 10px; }
-
-.feed-post { padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg); box-shadow: var(--shadow-sm); }
-.feed-post.is-new { border-color: var(--accent); }
-.feed-post.is-bin { background: var(--bg-subtle); box-shadow: none; }
-.feed-post.is-editing { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
-.feed-post:has(details.row-menu[open]) { position: relative; z-index: 5; }
-.feed-head { display: flex; align-items: center; gap: 10px; }
-.feed-head .badge { gap: 4px; flex-shrink: 0; }
-.feed-head .badge .i { width: 11px; height: 11px; }
-.feed-av { background: var(--accent-soft); color: var(--accent-text); }
-.feed-av .i { width: 17px; height: 17px; }
-.feed-av.sm .i { width: 14px; height: 14px; }
-.feed-who { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: var(--lh-tight); }
-.feed-who b { font-size: var(--fs-base); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.feed-when { font-size: var(--fs-sm); color: var(--muted); }
-.feed-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.feed-text { margin-top: 10px; font-size: var(--fs-lg); line-height: var(--lh-base); white-space: pre-wrap; overflow-wrap: anywhere; }
-.feed-post.is-bin .feed-text { color: var(--muted); }
-
-/* chart: drawn by the server, coloured by these classes so it fits both themes */
-.feed-chart, .feed-picture, .feed-media { margin: 12px 0 0; }
-.feed-chart { padding: 12px 14px; border-radius: var(--r); background: var(--bg-subtle); }
-.feed-chart figcaption { margin-bottom: 6px; font-size: var(--fs-sm); font-weight: 600; color: var(--fg-2); }
-.feed-chart-svg { display: block; width: 100%; max-width: 440px; height: auto; }
-.fc-label { font-size: var(--fs-xs); fill: var(--muted); }
-.fc-value { font-size: var(--fs-xs); font-weight: 600; fill: var(--fg-2); }
-.fc-bar { fill: var(--accent); }
-.fc-axis { stroke: var(--border-2); stroke-width: 1; }
-.fc-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
-.fc-dot { fill: var(--bg); stroke: var(--accent); stroke-width: 2.5; }
-
-/* A drawing is made for a light background, so it gets one in both themes, but only behind the
-   drawing itself: no white frame around it. It is shown at its own size and only ever made
-   smaller to fit, never blown up. */
-.feed-picture img { display: block; max-width: 100%; height: auto; border-radius: var(--r); background: #ffffff; box-shadow: 0 0 0 1px var(--border); }
-.feed-picture img:not([width]) { width: min(100%, 480px); }
-
-/* a picture, a recording or a video made by an AI model */
-.feed-media img { display: block; max-width: 100%; height: auto; border-radius: var(--r); background: var(--bg-subtle); }
-.feed-media img:not([width]) { width: min(100%, 420px); }
-.feed-media audio { display: block; width: 100%; max-width: 460px; height: 40px; }
-.feed-media video { display: block; width: 100%; max-width: 560px; max-height: 420px; border-radius: var(--r); background: #000; }
-.feed-media figcaption { display: flex; align-items: center; gap: 5px; margin-top: 6px; font-size: var(--fs-xs); color: var(--muted); }
-.feed-media figcaption .i { width: 12px; height: 12px; flex-shrink: 0; }
-.feed-media-wait { display: flex; align-items: center; gap: 10px; padding: 16px; border-radius: var(--r); background: var(--bg-subtle); font-size: var(--fs-md); color: var(--fg-2); }
-.feed-spin { width: 18px; height: 18px; flex-shrink: 0; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; animation: spin .8s linear infinite; }
-.feed-media-failed { display: flex; align-items: flex-start; gap: 8px; padding: 10px 14px; border-radius: var(--r); background: var(--warn-soft); color: var(--warn); font-size: var(--fs-md); overflow-wrap: anywhere; }
-.feed-media-failed .i { width: 16px; height: 16px; margin-top: 2px; }
-
-.feed-report { margin-top: 12px; border: 1px solid var(--border); border-radius: var(--r); }
-.feed-report > summary { display: flex; align-items: center; gap: 8px; padding: 9px 14px; cursor: pointer; list-style: none; font-size: var(--fs-md); font-weight: 500; color: var(--accent-text); border-radius: var(--r); }
-.feed-report > summary::-webkit-details-marker { display: none; }
-.feed-report > summary .i { width: 15px; height: 15px; }
-.feed-report[open] > summary { border-bottom: 1px solid var(--border); border-radius: var(--r) var(--r) 0 0; }
-.feed-report .md { padding: 14px; font-size: var(--fs-base); line-height: var(--lh-prose); }
-@media (hover: hover) { .feed-report > summary:hover { background: var(--bg-subtle); } }
-
-.feed-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 12px; font-size: var(--fs-sm); color: var(--muted); }
-.feed-foot a { color: var(--fg-2); }
-
-.feed-gone { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 16px; border: 1px dashed var(--border-2); border-radius: var(--r-lg); font-size: var(--fs-md); color: var(--fg-2); }
-.feed-gone > .i { width: 22px; height: 22px; padding: 4px; border-radius: 50%; flex-shrink: 0; background: var(--ok-soft); color: var(--ok); stroke-width: 2.5; }
-.feed-gone span { flex: 1; min-width: 0; }
-.feed-more { display: flex; justify-content: center; padding: 6px 0; }
-.feed-keep-note { display: flex; align-items: flex-start; justify-content: center; gap: 7px; margin-top: 18px; }
-.feed-keep-note .i { width: 14px; height: 14px; margin-top: 2px; flex-shrink: 0; }
-.feed-list:has(> .empty-card:only-child) + .feed-keep-note { display: none; }
-
-/* feed settings */
-.h-row.sub h3 { font-size: var(--fs-base); }
-.feed-models-lead { margin: -6px 0 12px; }
-.feed-media-limit { margin-top: 14px; }
-/* what a model is for, in the providers list */
+.media-limit { margin-top: 14px; }
 .model-row input.model-voice:not([type=checkbox]) { width: 132px; flex: 0 0 auto; min-height: 28px; padding: 2px 12px; font-size: var(--fs-sm); border-radius: 99px; box-shadow: none; } /* the voice a voice model speaks with */
-.feed-voice-name { margin-top: -4px; padding-left: 12px; border-left: 2px solid var(--border-2); } /* belongs to the Voice choice right above it */
 select.model-kind { width: auto; min-height: 28px; padding: 2px 30px 2px 10px; font-size: var(--fs-sm); border-radius: 99px; box-shadow: none; background-position: right 9px center; }
-
-@media (max-width: 640px) {
-  .feed-top { align-items: stretch; }
-  .feed-top .seg-links { display: flex; width: 100%; }
-  .feed-top .seg-links a { flex: 1; text-align: center; }
-  .feed-tools { width: 100%; flex-wrap: wrap; }
-  .feed-tools > .btn.primary { order: -1; width: 100%; min-height: 42px; } /* "New post" gets its own row, the easiest thing to hit */
-  .feed-find { flex: 1; min-width: 0; }
-  .feed-find input { width: 100% !important; }
-  .feed-filter > summary { max-width: 120px; }
-  .feed-add { padding: 14px 14px 12px; }
-  .feed-add-foot > .row { width: 100%; }
-  .feed-add-foot > .row .btn { flex: 1; }
-  .feed-post { padding: 14px; }
-  .feed-head { flex-wrap: wrap; }
-}
 
 /* =========================================================================
    Notices, and the note above a chat whose last run went wrong
@@ -1491,7 +1325,6 @@ select.model-kind { width: auto; min-height: 28px; padding: 2px 30px 2px 10px; f
 .notice.is-warn { background: var(--warn-soft); color: var(--warn); align-items: flex-start; }
 .notice.is-warn .i { margin-top: 3px; }
 .notice a { color: inherit; }
-.empty-next { justify-content: center; }
 /* a chat whose last alarm wake-up went wrong: a note that stays at the top of the chat while you scroll */
 .run-alert { position: sticky; top: 8px; z-index: 6; display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 24px; padding: 12px 14px;
   border-radius: var(--r); background: var(--warn-soft); color: var(--warn); font-size: var(--fs-md); line-height: var(--lh-snug); box-shadow: var(--shadow); }
@@ -1500,7 +1333,6 @@ select.model-kind { width: auto; min-height: 28px; padding: 2px 30px 2px 10px; f
 .run-alert span { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
 .run-alert .btn { color: var(--fg); }
 .run-note.is-warn { border-color: transparent; background: var(--warn-soft); color: var(--warn); }
-.feed-head .badge .i { width: 12px; height: 12px; }
 @media (max-width: 640px) {
   .run-alert { position: static; } /* on a phone a note that stays put would cover half the screen */
 }

@@ -40,7 +40,7 @@ cmd/knitnox ──► web ──► engine ──► llm ──┐   (HTTP clien
 |---|---|---|
 | `store` | Every SQL statement, migrations, encryption of secrets on write and read | know about HTTP or LLMs |
 | `secret` | AES-256-GCM seal/open, key file | nothing |
-| `llm` | One streamed `/chat/completions` call → `Result` (content, tool calls, usage), with an idle watchdog; embeddings; pictures, voice and video | retry, bill, or touch the DB |
+| `llm` | One streamed `/chat/completions` call → `Result` (content, tool calls, usage), with an idle watchdog; embeddings; pictures and voice | retry, bill, or touch the DB |
 | `mcp` | Streamable HTTP MCP client: `initialize`, `tools/list`, `tools/call`; says whether a failed call can have reached the tool (`NotSent`) | launch processes |
 | `netguard` | The HTTP client for tool servers: refuses link-local addresses and, when that is switched on under Server → Settings, this computer and the local network, at connect time. Providers get the plain client | read the settings itself (`SetBlockPrivate` is called for it) |
 | `files` | Decides what an upload is from its bytes; extracts text from PDFs and text files | trust the file name |
@@ -62,12 +62,11 @@ users (one row: the owner)
                                   ├─< mcp_servers.thread_id (tool servers of one chat, §18)
                                   ├─< thread_tasks          (the chat's tasks; its note is threads.note, §16)
                                   ├── thread_alarms (1:1)   (the chat's alarm, §18)
-                                  ├─< thread_tools_off      (what is switched off for the chat, §22)
+                                  ├─< thread_tools_off      (what is switched off for the chat, §21)
                                   └── thread_shares (1:1)   (the chat's read-only link, §10)
-providers ─< models (kind: chat | embedding | image | voice | video)   one list, used by every chat
+providers ─< models (kind: chat | embedding | image | voice)   one list, used by every chat
 messages_fts (FTS5 index over messages.content, trigger-maintained)
 memories, memory_entities, memory_mentions, memory_relations (each chat's memory, see §17)
-feed_posts, feed_settings (Feed, see §19; files in DATA/feedmedia)
 issues (Help → Issues)
 settings (key/value, incl. VAPID keys and the state of the last backup)
 schema_migrations
@@ -219,7 +218,7 @@ threads.summary = new_summary; threads.compacted_until_run = cut
 
 ## 9. Usage and the token budget
 
-Every call to a chat model writes one row to `usage_log`: prompt and completion tokens, the cost, and a `kind` (`chat`, `compaction`, or `feed-check` for the look at a finished picture, §19). Embedding calls and the making of pictures, voice and video write no row.
+Every call to a chat model writes one row to `usage_log`: prompt and completion tokens, the cost, and a `kind` (`chat` or `compaction`). Embedding calls and the making of pictures and recordings write no row.
 
 - When a provider sends no `usage`, the call is estimated (chars/4) and flagged `estimated = 1`.
 - Cost = tokens × the model's price (USD per 1M), set on the model under Server → Providers.
@@ -294,24 +293,43 @@ With `show_tools` off, `viewMessages` draws nothing for tool messages and for as
 
 Earlier versions were a server for several people, with roles, groups, invites, token allowances per person, personal providers and an audit log. Migration `020_single_user.sql` folds such a database into one account when the new version first starts. It is **one-way**: make a backup first, with the old version (its `knitnox backup DIR`, or stop it and copy the data folder). The new binary is no use for that backup: every command opens the store, and opening the store runs the migrations.
 
-As a last resort `store.migrate` keeps the database as it was: before a migration named in `keepBefore` (020 is the only one) changes a database that is already in use, `keepCopy` writes it with `VACUUM INTO` to `knitnox-before-020_single_user.db` next to the database (`store.CopyBefore`) and checks that the copy opens. If the copy cannot be written, the migration does not run and the start fails. A new install writes none. The copy is the database only, without uploads; `TestCopyBeforeSingleUser` covers it.
+As a last resort `store.migrate` keeps the database as it was: before a migration named in `keepBefore` (020, and 021 below) changes a database that is already in use, `keepCopy` writes it with `VACUUM INTO` to a file named after that migration next to the database (`store.CopyBefore`; here `knitnox-before-020_single_user.db`) and checks that the copy opens. If the copy cannot be written, the migration does not run and the start fails. A new install writes none. Only one copy is written per start, before the first of these migrations that has to run, so it holds the oldest state. The copy is the database only, without uploads; `TestCopyBeforeSingleUser` covers it.
 
 | Before | After |
 |---|---|
-| Several accounts | One stays: the oldest admin that can sign in, else the oldest admin, else the oldest account. Every other account is deleted, and with it its chats, memory, feed posts, providers, tool servers, settings and sessions |
+| Several accounts | One stays: the oldest admin that can sign in, else the oldest admin, else the oldest account. Every other account is deleted, and with it its chats, memory, providers, tool servers, settings and sessions |
 | A group the kept account was in | An ordinary chat of that account, with its messages, memory, note, tasks and tool servers. Each message a person wrote in it gets the writer's name in front of its text (`[sam]: …`), so the conversation still says who wrote what |
 | Any other group | Deleted |
 | Pinned and archived, kept per member | `threads.pinned` and `threads.archived`, from the kept account's choice |
 | Shared providers, and the kept account's own | One list of providers |
-| Feed posts shared with others | Private, like every other post |
 | The kept account's own embedding model | The server's setting (`embed_provider_id`, `embed_model`, `embed_dimensions`), because it is what the memories were indexed with |
 
 - **Dropped tables:** `thread_members`, `thread_invites`, `thread_groups`, `group_settings`, `thread_mcp`, `audit_log`, `memory_settings`.
 - **Dropped columns:** `threads.kind`, `threads.group_notice`, `threads.allow_owner_key`.
 - **Deleted settings:** `allow_signup`, `signup_token_limit`, `signup_period`, `feed_public`, `audit_keep_days`.
-- **Still in the schema, no longer read:** `users.role` and `users.disabled`, `providers.owner_user_id` (NULL in every row), `memories.said_by` (NULL in every row), `feed_posts.visibility` (`private` in every row) and the table `feed_reads`. Some code around them is still there and does nothing, for example `feedPublicOn()` in `web/feed.go`, which always answers no, and `hub.FeedPublic`, on which nothing is sent.
+- **Still in the schema, no longer read:** `users.role` and `users.disabled`, `providers.owner_user_id` (NULL in every row), `memories.said_by` (NULL in every row).
 
 `store/migrate_test.go → TestMigrationToSingleUser` runs the migration on a database with several accounts and groups.
+
+### Upgrading from a version with the Feed
+
+Earlier versions also had a Feed: a page of short posts by the owner and the AI, with pictures, recordings and videos made for a post. Migration `021_no_feed.sql`, the newest, removes it when the new version first starts. It is **one-way** as well: the posts cannot be brought back by the program. The same rule holds as above: make a backup first, with the old version, because every `knitnox` command migrates before it does anything else.
+
+The safety copy is made in the same way. Before 021 changes a database that is already in use, the database is written to `knitnox-before-021_no_feed.db` next to it (`data/knitnox-before-021_no_feed.db`); that copy holds the posts. A database that still has several accounts gets `knitnox-before-020_single_user.db` only, because one copy is made per start; it holds the posts too.
+
+| Before | After |
+|---|---|
+| The tables `feed_posts`, `feed_reads` and `feed_settings` | Dropped, with **all posts** and the Feed's settings |
+| Models marked Video (`models.kind = 'video'`) | Deleted. The kinds are chat, embedding, image and voice (§19) |
+| The picture and voice model chosen in the Feed's settings | Not kept: the first enabled model of each kind is used (§19) |
+| The voice name typed in the Feed's settings (`feed_settings.voice_name`), which won over the model's own | Written onto the voice model chosen there, or onto every voice model when none was chosen (`models.voice_name`) |
+| The daily limit for the Feed's media (`settings.feed_media_daily`) | Kept under the key `media_daily`: "Pictures and recordings per day" under Server → Settings (§19) |
+| *Feed* switched off for a chat (`thread_tools_off.key = 'feed'`) | The row is deleted |
+| Files of posts, in the folder `feedmedia` of the data folder (`data/feedmedia`) | Left as they are. Knitnox no longer reads the folder, backs it up or deletes it; the owner can delete it by hand |
+
+Pictures and recordings made in a chat are not touched: they are attachments in `uploads/` (§19).
+
+`store/migrate_test.go → TestMigrationRemovesTheFeed` runs the migration on a database with posts, a video model, a voice name and a limit, and looks for the posts in the copy.
 
 ### Trade-offs
 
@@ -506,7 +524,7 @@ Open tasks:
 </chat_state>
 ```
 
-The block is left out when there is nothing to show, and when *Note and tasks* is switched off for the chat (§22). The cost is one changed message per turn at the very end of the prompt, which is where the prompt changes anyway.
+The block is left out when there is nothing to show, and when *Note and tasks* is switched off for the chat (§21). The cost is one changed message per turn at the very end of the prompt, which is where the prompt changes anyway.
 
 ### The panel
 
@@ -558,7 +576,7 @@ Every function that writes refuses a wide owner (`ErrReadOnlyMemory`), so "save 
 
 | Run | Reads | Writes |
 |---|---|---|
-| A turn you sent | the chat's own memory and, unless *Memory of your other chats* is off (§22), the memory of your other chats | the chat's own memory |
+| A turn you sent | the chat's own memory and, unless *Memory of your other chats* is off (§21), the memory of your other chats | the chat's own memory |
 | Wake-up by the chat's alarm (§18) | as a turn in that chat | as a turn in that chat |
 | *Memory* switched off for the chat | nothing | nothing |
 
@@ -660,7 +678,7 @@ Why fresh:
 - **No drift.** The standing job (instructions), the state (note, tasks, memory) and the order (prompt) are all the run sees; an odd answer three weeks ago cannot steer today's run.
 - **No cache to protect.** A wake-up shares no prefix with the turn before it, so this prompt may state the date and time and the current state directly, which a normal turn must not (§15, §16).
 
-The wake-up uses the tools the chat has (§22): its memory, note and tasks, the tool servers for every chat and the chat's own, the feed, pictures. What it writes is stored in the chat like any answer. In the page its user message is drawn as a line "The alarm rang" that opens to show the prompt (`msgView.Alarm`); it cannot be edited, the answer can be made again. For later turns `buildContext` marks that message with `alarmMark` after its time stamp, so the model knows nobody typed it.
+The wake-up uses the tools the chat has (§21): its memory, note and tasks, the tool servers for every chat and the chat's own, pictures. What it writes is stored in the chat like any answer. In the page its user message is drawn as a line "The alarm rang" that opens to show the prompt (`msgView.Alarm`); it cannot be edited, the answer can be made again. For later turns `buildContext` marks that message with `alarmMark` after its time stamp, so the model knows nobody typed it.
 
 ### The prompt is the owner's
 
@@ -671,8 +689,6 @@ A wake-up runs unattended and reads untrusted text: web pages, mail, tool result
 | The owner, in the panel | prompt, time, repeat |
 | The AI in a turn the owner sent (`alarm_set` with `prompt`) | prompt, time, repeat. The owner sees the call and the answer says when it rings |
 | The AI in a wake-up (`tc.alarm`) | time and repeat only. `alarm_set` has no `prompt` in its schema there, and one sent anyway is ignored: the alarm keeps `tc.alarmPrompt`, the prompt it rang with. `alarm_off` stops it |
-
-For the same reason a wake-up posts to the feed within a limit and cannot delete posts (§19).
 
 ### Tool servers of one chat
 
@@ -694,7 +710,6 @@ Migration 019 is one-way. It turns what existed into chats:
 | A Plan Book project with tasks | a chat with that name, the project's notes as its note, and its tasks |
 | A task without a project | a task of the chat it was made in, else of one chat "Tasks from the Plan Book" |
 | The memory, kept per account | the memory of one chat "Earlier memory", which every other chat can read |
-| A feed post by an agent | a post by the AI from that chat |
 
 Not carried over: the agent store and its listings, connections between chats and agents, per-agent step and run limits and typed tool allowlists, the Plan Book's change log and bin, the pinned flag of memories, and typing memories by hand.
 
@@ -711,86 +726,54 @@ Not carried over: the agent store and its listings, connections between chats an
 | Pause after 3 failures, with a notice in the chat | a broken key should not burn 48 failed runs a day in silence | you must switch it on again |
 | No chat-to-chat handover | a manager/worker tree is the feature most people never understood | chats share only memory, to read |
 
-## 19. Feed
+## 19. Pictures and voice
 
-The **Feed** is one list of short posts, newest first. You and the AI in your chats post into it, also when a chat works by its alarm. Only you see it. The code is in `store/feed.go`, `engine/feed.go` and `web/feed.go`; the schema is `migrations/010_feed.sql`.
+A picture model and a voice model each do one thing: the AI makes a picture in a chat with the built-in tool `make_picture`, and you have an answer read aloud. The code is in `engine/chatmedia.go`, `store/chatmedia.go` and `llm/media.go`; the handler for Read aloud is `speakMessage` in `web/chat.go`, and the handlers for a model's kind and voice are in `web/settings.go`.
 
-```
-feed_posts (body, report, chart, svg, created_by, source_thread_id,
-            edited_at, deleted_at, kept, media_*, media_own)
-                                                 created_by: user | ai; source_thread_id: the chat the AI posted from
-feed_settings (ai_enabled, seen_id, keep_days)   keep_days: posts older are removed with their files (store.PurgeOldFeedPosts, hourly); 0 = never; kept posts stay
-store.FeedAlarmDaily                             posts per day of a chat that works by its alarm
-```
+### Model kinds
 
-| Rule | How |
-|---|---|
-| One feed, the owner's | every query and every write filters on `user_id`; a post, its drawing and its media are served only to the owner's session |
-| The AI posts only when allowed | `feed_settings.ai_enabled` ("Let the AI post" in Feed settings), and *Feed* not switched off for the chat (§22) |
-| A chat left alone cannot flood the feed | in an alarm wake-up `feed_post` counts that chat's AI posts since the start of the owner's day (`FeedThreadPostsSince`) and refuses above `FeedAlarmDaily` (10); deleted posts still count; there is no `feed_delete` |
-| Deleting is undoable | `deleted_at` marks the bin; the hourly janitor removes rows older than 30 days |
-| Unread count | posts with an id above `feed_settings.seen_id` that you did not type yourself; the mark moves when the full, unfiltered feed is opened |
+Every model has a `kind`: `chat`, `embedding`, `image` or `voice` (`models.kind`, migration 011; `store.ValidModelKind`). Chat lists (`ModelOptions`) show only chat models. Under Server → Providers the kind is called "What it is for": Chat, Embedding, Pictures or Voice. It is guessed from the name when models are fetched from the provider (`GuessModelKind`), chosen in the form when a model is added by name, and can be changed on the model's row (`POST /admin/models/{mid}/kind`, `adminModelKind`). A voice model also has a box for its voice name on its row (`models.voice_name`, migration 018; `POST /admin/models/{mid}/voice`, `adminModelVoice`); empty means the model's usual voice.
 
-### Who gets the tools
-
-| Run | Tools |
-|---|---|
-| A turn you sent, with "Let the AI post" on | `feed_post`, `feed_list`, `feed_read`, `feed_delete` |
-| Alarm wake-up of such a chat | `feed_post` (within the daily limit), `feed_list`, `feed_read` |
-| "Let the AI post" off, or *Feed* switched off for the chat | none |
-
-`feedNote` explains the tools in the system prompt and lists no posts, so the prompt prefix stays the same from turn to turn. In a wake-up the posts left for the day are told in the tool's answer. Post text that comes back through `feed_list` and `feed_read` is marked as data, not instructions.
-
-### Charts and pictures
-
-| Kind | What the model sends | How it is shown |
+| Step | Where | What happens |
 |---|---|---|
-| Chart | `chart`: type (bar or line), up to 24 labels and numbers | `drawFeedChart` builds the SVG on the server, with every text escaped and colours from CSS classes, so it fits both themes |
-| Picture | `svg`: one `<svg>` element | stored as text and served only by `/feed/p/{id}/picture.svg` inside an `<img>`, with `Content-Security-Policy: default-src 'none'; sandbox`. It is never put into a page, so scripts or links inside it do nothing |
+| Which model | `store.MediaModel(kind)` | the first enabled model of that kind whose provider is enabled, in the order of Server → Providers (provider name, then model name), else none. Nothing is chosen anywhere else: to use another model, switch the first off or change its kind |
+| Daily limit | `Engine.mediaLimitLeft` | counts the pictures and recordings made since the start of the owner's day (`store.MadeMediaSince`) against `settings.media_daily` (`Settings.MediaDaily`; "Pictures and recordings per day" under Server → Settings, 20 at first, 0 = no limit). It is one limit for pictures and recordings together |
+| Making | `llm.GenerateImage`, `llm.Speak` | `POST {base}/images/generations` and `POST {base}/audio/speech`, in the format most providers share; `llm/media.go` handles the small differences of some providers. Only known file types are kept (`store.AllowedImageTypes`, `store.AllowedAudioTypes`) |
 
-### The page
+So adding a picture or voice model under Server → Providers is enough for it to work in every chat.
 
-`/feed` renders one row of controls and the newest 20 posts; the box that writes a post is hidden until "New post" is pressed, and the switch for the AI, the models and the explanations are on `/feed/settings`. The page has two views, the posts and the bin (`?view=bin`), a filter by who wrote (`?from=user` or `?from=ai`) and a search (`?q=`). The marker at the end of the list (`feed-more`) asks `/feed/more?before=ID` for the next 10 when it comes into view (htmx `intersect`), or when its button is clicked. Paging is by post id, so new posts never shift a page.
+### In a chat
 
-Live updates use the hub with one extra channel, `hub.FeedUser(userID)`. `/feed/events` (SSE) forwards one small event per new post. Like the chat's stream, it is closed on `pagehide` and reopened on `pageshow`, so a page that was left never keeps one of the browser's six connections. The page then asks `/feed/count?after=ID` and shows a "N new posts" button; `/feed/new?after=ID` brings the cards. The posts are put in by themselves only when you are at the very top of the page.
+Nothing is stored in a new place: a made file is an **attachment** (§14) on the AI's message, so it is shown by the same template, served by `GET /files/{id}` to the signed-in owner only, backed up with `uploads/`, deleted with the chat, and never mistaken for an orphan by the hourly sweep.
+
+```
+attachments.made   0 = uploaded by you
+                   2 = made by a picture or voice model (counts toward the daily limit)
+                   (1 is only found on rows from before migration 020)
+attachments.kind   image | file | audio
+```
+
+| | Picture | Read aloud |
+|---|---|---|
+| Started by | the AI, with the built-in tool `make_picture` | you, with the speaker button (`POST /t/{id}/messages/{mid}/speak`) |
+| Where | any chat, when a picture model is set up and *Pictures* is not switched off for the chat (§21) | any finished answer, when a voice model is set up |
+| Linked to | the AI message that made the tool call (`turnCtx.callMsgID`) | the answer that is read |
+| Made | inside the run; the tool waits up to 4 minutes | inside the request; up to 3 minutes |
+| Made again? | each call makes a new picture | never: `MessageAudio` returns the kept recording |
+
+- **The AI never gets the picture back.** The tool result only says it is shown, so nothing large enters the context and the prompt prefix is unchanged. A made picture is not sent to the model in later turns either: `buildContext` only loads attachments of user messages.
+- **The system prompt gains one fixed sentence** (`pictureNote`) while `make_picture` is offered; it changes only when the models or the chat's *Pictures* switch change.
+- **What is read.** `speakable` drops code blocks, link addresses and Markdown signs, and cuts at 4,000 characters on a sentence end.
+- **One player.** The `<audio>` element sits above the message box, outside `#messages`, so it keeps playing when the list is re-rendered.
+- Recordings are the only audio type `SaveUpload` accepts, and only with `KindAudio`; audio cannot be uploaded.
+- **No model, a clear answer.** Without a picture model the tool is not offered and the Tools menu shows *Pictures* greyed out with a link to Server → Providers (§21). Without a voice model the speak request answers 400 with "No voice model is set up. Add one under Server → Providers and mark it as Voice."
 
 ### Trade-offs
 
 | Decision | Why | Cost / when to revisit |
 |---|---|---|
-| Chart from numbers, drawn by the server | works with weak models, small tool arguments, always readable in dark mode | only bar and line charts |
-| AI-drawn SVG shown as an image | no sanitiser to maintain; the browser enforces that it is inert | it cannot use the page's colours, so it sits on a white panel |
-| One piece of media per post, made in the background | a slow model never blocks a chat or the page | the AI does not get the result back; a failure is only shown on the post |
-| Video in the OpenAI format only | there is no shared format; one real format beats a guess | other video providers need their own small adapter in `llm/media.go` |
-| Media is limited by count, not tokens | pictures and videos have no token price | the usage page does not show their cost |
-
-### Model kinds, and pictures, voice and video
-
-Every model has a `kind`: `chat`, `embedding`, `image`, `voice` or `video` (`models.kind`, migration 011). Chat lists (`ModelOptions`) show only chat models. The kind is guessed from the name when a model is added (`GuessModelKind`) and can be changed in the list under Server → Providers (`POST /admin/models/{mid}/kind`).
-
-```
-feed_settings.image_model_id / voice_model_id / video_model_id    0 = automatic (the first model of that kind), -1 = off, else a model id
-feed_posts.media_kind, media_status, media_file, media_mime,
-           media_prompt, media_note, media_w, media_h
-<data>/feedmedia/<random name>.<ext>                               the files
-```
-
-| Step | Where | What happens |
-|---|---|---|
-| Which model | `store.FeedMediaModel` | the model picked in Feed settings if it is still there and enabled, else the first enabled model of that kind, else none |
-| Posting | `Engine.CreateFeedPost` | checks that a model exists and the daily limit (`settings.feed_media_daily`, Server → Settings), saves the post with `media_status = pending`, tells open pages, starts a goroutine |
-| Making | `Engine.makeFeedMedia` | calls `llm.GenerateImage`, `llm.Speak` or `llm.GenerateVideo` (which asks about the job until it is done), keeps only known file types, saves the file, sets `ready` or `failed` with a short reason |
-| Picture check | `Engine.reviewImage` | when the post came from a run whose model can see images, that model is shown the picture once; any answer other than OK is used as a clearer description and the picture is made a second time. The look is logged as usage (`kind = feed-check`) and skipped when the token budget is used up |
-| Showing | `/feed/p/{id}/media` | only for the owner's own post; served with `Content-Security-Policy: default-src 'none'; sandbox`; range requests work, so players can seek |
-| Live | hub event `{id, changed: true}` | the page re-fetches that one card, so the picture appears on its post by itself |
-| Restart | `store.FailPendingFeedMedia` | media still pending at start-up is marked failed |
-| Cleanup | `store.SweepFeedMedia` (hourly) | removes files that no post points to |
-
-The tools only offer `image`, `voice` and `video` on `feed_post` when a model of that kind is set up, and the system prompt names them in one sentence (`feedMediaNote`). The prompt also explains how to draw a good `svg` (size, colours, text size), which needs no model.
-
-Picture, voice and video models are added like any other model, under Server → Providers; Feed → More settings only chooses among them (`POST /feed/settings/models`).
-
-A drawn picture (`svg`) is shown at its own size: the server reads `width`, `height` or `viewBox` from the root element (`svgSize`), adds a `viewBox` when there is none (`fitSVG`), and the page sets the image's width and height so it is made smaller to fit but never larger.
+| The first model of a kind is used, with no setting to pick one | nothing to choose and nothing to explain | to use another model, the first has to be switched off or given another kind |
+| Pictures and recordings are limited by count, not tokens | they have no token price | they write no row to `usage_log`, so the usage page does not show their cost (§9) |
 
 ## 20. Staying up for months
 
@@ -809,7 +792,7 @@ Knitnox is meant to run unattended. These are the parts that exist only for that
 
 ### A bug in one place stays in that place
 
-Every goroutine the engine starts is shielded. `safeProcess` wraps a run: on a panic it logs the stack, closes half-written messages (`FailStreamingMessages`), marks the run `failed` and lets the worker take the next one. The deferred calls inside `process` still run while the panic unwinds, so the slot and the `active` entry are released. `recoverPanic` does the same for the scheduler tick, MCP connects, memory indexing and the hooks (`Engine.hook`); the feed media job also marks its post failed. The web layer has its own `recoverer` middleware and a shielded hourly sweep.
+Every goroutine the engine starts is shielded. `safeProcess` wraps a run: on a panic it logs the stack, closes half-written messages (`FailStreamingMessages`), marks the run `failed` and lets the worker take the next one. The deferred calls inside `process` still run while the panic unwinds, so the slot and the `active` entry are released. `recoverPanic` does the same for the scheduler tick, MCP connects, memory indexing and the hooks (`Engine.hook`). The web layer has its own `recoverer` middleware and a shielded hourly sweep.
 
 A run's final status is written by `finishRun`, which tries four times: a lost write would leave the run looking as if it were still going.
 
@@ -819,11 +802,11 @@ A run's final status is written by `finishRun`, which tries four times: a lost w
 
 ### Backups
 
-`store.Backup` writes `knitnox-<UTC time>/` with the database (`VACUUM INTO`), `secret.key`, `uploads/` and `feedmedia/`. `CheckDatabaseFile` then opens the copy read-only and runs `PRAGMA integrity_check`; a backup that fails at any step is removed. `web/backup.go` runs it from the hourly sweep when the last attempt is older than `BackupEveryHours` (a failed attempt is tried again after an hour), keeps the newest `BackupKeep` folders (`store.PruneBackups` only touches folders named like a backup), and stores the time and outcome in `settings` for the Backups card under Server → Settings, which also has a button to make one now (`POST /admin/backup`). `KNITNOX_BACKUP_DIR` chooses the folder; `off` disables it.
+`store.Backup` writes `knitnox-<UTC time>/` with the database (`VACUUM INTO`), `secret.key` and `uploads/`. `CheckDatabaseFile` then opens the copy read-only and runs `PRAGMA integrity_check`; a backup that fails at any step is removed. `web/backup.go` runs it from the hourly sweep when the last attempt is older than `BackupEveryHours` (a failed attempt is tried again after an hour), keeps the newest `BackupKeep` folders (`store.PruneBackups` only touches folders named like a backup), and stores the time and outcome in `settings` for the Backups card under Server → Settings, which also has a button to make one now (`POST /admin/backup`). `KNITNOX_BACKUP_DIR` chooses the folder; `off` disables it.
 
 ### Housekeeping
 
-The same sweep calls `Server.housekeeping`: `PruneUsage` and `PruneAlarmRuns` remove rows past the limits under Server → Settings (0 = keep), then `store.Optimize` runs `PRAGMA optimize` and `PRAGMA wal_checkpoint(TRUNCATE)`. Only *finished* alarm wake-ups count toward the number kept per chat (§18), and turns you sent are never touched. The sweep also removes expired sessions, old bin entries, files nothing points to, and stale limiter entries.
+The same sweep calls `Server.housekeeping`: `PruneUsage` and `PruneAlarmRuns` remove rows past the limits under Server → Settings (0 = keep), then `store.Optimize` runs `PRAGMA optimize` and `PRAGMA wal_checkpoint(TRUNCATE)`. Only *finished* alarm wake-ups count toward the number kept per chat (§18), and turns you sent are never touched. The sweep also removes expired sessions, files nothing points to, and stale limiter entries.
 
 ### Addresses tool servers may not have
 
@@ -837,7 +820,7 @@ The AI can be talked into calling a tool, and a chat can bring a tool server of 
 
 The switch is read at start-up and again whenever the settings are saved (`netguard.SetBlockPrivate`), and holds for the next connection.
 
-**Providers are never checked.** Calls to the providers under Server → Providers (chat, embeddings, pictures, voice, video, and finding a provider's models) use `netguard.Client(false)`, Go's ordinary client, so a model server on the same machine, such as Ollama, always works. `llm.Request`, `EmbedRequest` and `MediaRequest` have a `UserURL` field that would select the guarded client; nothing sets it.
+**Providers are never checked.** Calls to the providers under Server → Providers (chat, embeddings, pictures, voice, and finding a provider's models) use `netguard.Client(false)`, Go's ordinary client, so a model server on the same machine, such as Ollama, always works. `llm.Request`, `EmbedRequest` and `MediaRequest` have a `UserURL` field that would select the guarded client; nothing sets it.
 
 ### Pictures from other sites
 
@@ -860,45 +843,18 @@ There is no mail, so nothing is recovered by a link. What gets you back in is on
 - `KNITNOX_LOG_FILE` adds a log file that is turned over at 10 MB (`cmd/knitnox/logfile.go`).
 - `.github/workflows/test.yml` runs `go vet`, the tests with the race detector, and a build.
 
-## 21. Pictures and voice inside a chat
+## 21. The Tools menu: switches per chat
 
-The picture and voice models (§19, model kinds) are also used in chats. Nothing new is stored in a new place: a made file is an **attachment** (§14) on the AI's message, so it is shown by the same template, served by `GET /files/{id}` to the signed-in owner only, backed up with `uploads/`, deleted with the chat, and never mistaken for an orphan by the hourly sweep.
-
-```
-attachments.made   0 = uploaded by you
-                   2 = made by a picture or voice model (counts toward the daily limit)
-                   (1 is only found on rows from before migration 020)
-attachments.kind   image | file | audio
-```
-
-| | Picture | Read aloud |
-|---|---|---|
-| Started by | the AI, with the built-in tool `make_picture` | you, with the speaker button (`POST /t/{id}/messages/{mid}/speak`) |
-| Where | any chat, when a picture model is set up and *Pictures* is not switched off for the chat (§22) | any finished answer, when a voice model is set up |
-| Linked to | the AI message that made the tool call (`turnCtx.callMsgID`) | the answer that is read |
-| Made | inside the run; the tool waits up to 4 minutes | inside the request; up to 3 minutes |
-| Made again? | each call makes a new picture | never: `MessageAudio` returns the kept recording |
-
-- **The model is chosen in one place.** Both use `store.FeedMediaModel` (the choice on Feed → More settings, else the first enabled model of that kind under Server → Providers) and `Engine.mediaLimitLeft`, which counts Feed media and chat media together against `settings.feed_media_daily` (Server → Settings; 0 = no limit).
-- **The AI never gets the picture back.** The tool result only says it is shown, so nothing large enters the context and the prompt prefix is unchanged. A made picture is not sent to the model in later turns either: `buildContext` only loads attachments of user messages.
-- **The system prompt gains one fixed sentence** (`pictureNote`) while a picture model exists; it changes only when the models change.
-- **What is read.** `speakable` drops code blocks, link addresses and Markdown signs, and cuts at 4,000 characters on a sentence end.
-- **One player.** The `<audio>` element sits above the message box, outside `#messages`, so it keeps playing when the list is re-rendered.
-- Recordings are the only audio type `SaveUpload` accepts, and only with `KindAudio`; audio cannot be uploaded.
-- **Defaults.** `FeedMediaModel` needs no choice: the model picked in Feed settings, else the first enabled model of that kind. So adding a picture or voice model under Server → Providers is enough for it to work in every chat.
-
-## 22. The Tools menu: switches per chat
-
-Until a chat says otherwise it gets everything that is set up. `thread_tools_off(thread_id, key)` holds what you switched **off** for one chat; `key` is a built-in set of tools (`memory`, `chats`, `tasks`, `alarm`, `feed`, `pictures`) or one server (`mcp:<id>`). `chats` is the look into the memory of your other chats (§17); `tasks` covers the note and the tasks (§16). Storing the exceptions, not the choices, means a tool added later works in old chats without touching them.
+Until a chat says otherwise it gets everything that is set up. `thread_tools_off(thread_id, key)` holds what you switched **off** for one chat; `key` is a built-in set of tools (`memory`, `chats`, `tasks`, `alarm`, `pictures`) or one server (`mcp:<id>`). `chats` is the look into the memory of your other chats (§17); `tasks` covers the note and the tasks (§16). Storing the exceptions, not the choices, means a tool added later works in old chats without touching them.
 
 | Step | Where |
 |---|---|
-| The menu's rows | `web/tools.go → toolRows`: *Memory*, *Memory of your other chats*, *Note and tasks* and *Alarm*, which every chat has; *Feed* and *Pictures*, which need their set-up first and are otherwise shown greyed out with a link to it; then each tool server the chat can use |
+| The menu's rows | `web/tools.go → toolRows`: *Memory*, *Memory of your other chats*, *Note and tasks* and *Alarm*, which every chat has; *Pictures*, which needs a picture model first and is otherwise shown greyed out with a link to Server → Providers ("No picture model yet. Add one under Server → Providers"); then each tool server the chat can use |
 | Switching | `POST /t/{id}/tools` (`key`, `on`). The key must be a row that is set up, so nothing can be stored for a server the chat cannot use. The answer is the menu drawn again plus the pill's count as an out-of-band swap |
 | Before the chat exists | The home form sends `tools_menu=1` and one `tool_on` per ticked row (`app.js` adds both to the request it builds); `newThreadTools` stores the unticked ones before `Submit`, so the first turn already honours them |
 | Applying | `engine.openTools` reads `ThreadToolsOff` at the start of every run and leaves those sets of tools and servers out; the notes in the system prompt follow, because they are added only for tools that were added |
 
-- **It can only narrow.** Memory, note, tasks and alarm are on in every chat; the feed and pictures need their one-time set-up, and the menu never grants a chat something that is not set up.
+- **It can only narrow.** Memory, note, tasks and alarm are on in every chat; pictures need a picture model (§19), and the menu never grants a chat something that is not set up.
 - **It also holds for wake-ups.** `openTools` runs the same way when the chat's alarm rings, so a wake-up has what a turn has. Switching *Alarm* off takes `alarm_set` and `alarm_off` from the AI; you can still set the alarm in the panel, and it still rings.
 - **Cost of a change mid-chat.** Tool definitions and the tool notes sit at the very start of what the provider reads. Changing them changes the prompt prefix, so provider-side caching starts over for one turn (§15, "Keep the prompt prefix stable"). The menu says so whenever the chat already has a run, and marks the note after a change. Choosing on the home screen costs nothing.
 - **Whole servers, not single tools.** Listing a server's tools needs a live connection, which is slow and fails when the server is down. A tool server that only one chat should use is added to that chat instead (§18).

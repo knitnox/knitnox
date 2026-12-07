@@ -113,7 +113,7 @@ func (s *Server) adminSettingsSave(w http.ResponseWriter, r *http.Request) {
 		EmbedProviderID:        formInt(r, "embed_provider_id", 0),
 		EmbedModel:             strings.TrimSpace(r.FormValue("embed_model")),
 		EmbedDimensions:        clamp("embed_dimensions", 0, 0, 8192),
-		FeedMediaDaily:         clamp("feed_media_daily", int64(d.FeedMediaDaily), 0, 10000),
+		MediaDaily:             clamp("media_daily", int64(d.MediaDaily), 0, 10000),
 		ShareLinks:             r.FormValue("share_links") == "1",
 	}
 	if _, err := s.st.ProviderByID(st.EmbedProviderID); err != nil {

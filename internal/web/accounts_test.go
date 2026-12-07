@@ -109,7 +109,7 @@ func TestNothingWithoutSigningIn(t *testing.T) {
 
 	v := a.visitor()
 	for _, path := range []string{"/", "/t/" + itoa(tid), "/t/" + itoa(tid) + "/messages", "/t/" + itoa(tid) + "/export", "/t/" + itoa(tid) + "/memory",
-		"/t/" + itoa(tid) + "/events", "/search?q=secret", "/settings", "/admin", "/admin/usage", "/admin/settings", "/feed", "/help"} {
+		"/t/" + itoa(tid) + "/events", "/search?q=secret", "/settings", "/admin", "/admin/usage", "/admin/settings", "/issues", "/help"} {
 		r, err := v.http.Get(a.srv.URL + path)
 		if err != nil {
 			t.Fatal(err)

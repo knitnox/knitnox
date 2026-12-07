@@ -12,7 +12,7 @@ import (
 //
 // It lists what the AI may use in one chat and lets you switch any of it off
 // for that chat: what the chat keeps (its memory, its note and tasks, its
-// alarm), a look into the memory of the other chats, the Feed and pictures,
+// alarm), a look into the memory of the other chats, and pictures,
 // and each tool server.
 //
 // It can only narrow: something that was never turned on is shown greyed out
@@ -49,13 +49,12 @@ func (s *Server) toolRows(owner *store.User, t *store.Thread) []toolRow {
 		}
 		rows = append(rows, r)
 	}
-	picture, _ := s.eng.CanMakeInChat(owner.ID)
+	picture, _ := s.eng.CanMakeInChat()
 	own(store.ToolMemory, "Memory", "Save facts in this chat and look them up later")
 	own(store.ToolChats, "Memory of your other chats", "Also look into what your other chats remember (read only)")
 	own(store.ToolTasks, "Note and tasks", "Keep this chat's note and its to-do list")
 	own(store.ToolAlarm, "Alarm", "Let the AI set this chat's alarm, to work again later")
-	account(store.ToolFeed, "Feed", "Post to your feed and read your posts", s.st.FeedEnabled(owner.ID), "/feed/settings", "Off for your account. Turn it on under Feed → Settings")
-	account(store.ToolPictures, "Pictures", "Make a picture and show it in the chat", picture, "/feed/settings", "No picture model yet. Choose one under Feed → Settings")
+	account(store.ToolPictures, "Pictures", "Make a picture and show it in the chat", picture, "/admin/providers", "No picture model yet. Add one under Server → Providers")
 
 	var servers []store.MCPServer
 	if t != nil {

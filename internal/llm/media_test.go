@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 func mediaBody(r *http.Request) map[string]any {
@@ -125,29 +124,5 @@ func TestSpeakBesideOpenAIPath(t *testing.T) {
 	m, err := Speak(context.Background(), MediaRequest{BaseURL: srv.URL + "/v1/openai", Model: "tts", Prompt: "hello"})
 	if err != nil || m.Mime != "audio/mpeg" {
 		t.Fatalf("speech = %+v, %v", m, err)
-	}
-}
-
-// A video job that expired or failed ends at once, with the provider's
-// reason whether it is plain text or an object.
-func TestVideoFailureWords(t *testing.T) {
-	for status, body := range map[string]string{
-		"expired": `{"id":"v1","status":"expired","error":"the job ran out of time"}`,
-		"failed":  `{"id":"v1","status":"failed","error":{"message":"the job ran out of time"}}`,
-	} {
-		mux := http.NewServeMux()
-		mux.HandleFunc("POST /videos", func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusAccepted)
-			fmt.Fprint(w, `{"id":"v1","status":"pending","polling_url":"/videos/v1"}`)
-		})
-		mux.HandleFunc("GET /videos/v1", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) })
-		srv := httptest.NewServer(mux)
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_, err := GenerateVideo(ctx, MediaRequest{BaseURL: srv.URL, Model: "vid", Prompt: "a pan"}, time.Millisecond)
-		cancel()
-		srv.Close()
-		if err == nil || !strings.Contains(err.Error(), "the job ran out of time") {
-			t.Errorf("%s: err = %v", status, err)
-		}
 	}
 }

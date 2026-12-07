@@ -1,8 +1,12 @@
 package engine
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -115,4 +119,61 @@ func newChat(t *testing.T, f *fixture) *store.Thread {
 		t.Fatal(err)
 	}
 	return mustThread(t, f.st, id)
+}
+
+// mediaProvider is a fake provider with the picture and voice endpoints.
+type mediaProvider struct {
+	*httptest.Server
+	mu      sync.Mutex
+	prompts []string // what the image endpoint was asked for, in order
+}
+
+func newMediaProvider(t *testing.T) *mediaProvider {
+	mp := &mediaProvider{}
+	var pic bytes.Buffer
+	png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 40, 30)))
+	fail := func(w http.ResponseWriter, prompt string) bool {
+		if strings.Contains(prompt, "fail") {
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":{"message":"content policy says no"}}`)
+			return true
+		}
+		return false
+	}
+	body := func(r *http.Request) map[string]any {
+		var m map[string]any
+		json.NewDecoder(r.Body).Decode(&m)
+		return m
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /images/generations", func(w http.ResponseWriter, r *http.Request) {
+		prompt, _ := body(r)["prompt"].(string)
+		if fail(w, prompt) {
+			return
+		}
+		mp.mu.Lock()
+		mp.prompts = append(mp.prompts, prompt)
+		mp.mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"b64_json": base64.StdEncoding.EncodeToString(pic.Bytes())}}})
+	})
+	mux.HandleFunc("POST /audio/speech", func(w http.ResponseWriter, r *http.Request) {
+		in := body(r)
+		if text, _ := in["input"].(string); fail(w, text) {
+			return
+		}
+		w.Header().Set("Content-Type", "audio/mpeg")
+		fmt.Fprintf(w, "ID3 voice=%v", in["voice"])
+	})
+	mp.Server = httptest.NewServer(mux)
+	t.Cleanup(mp.Close)
+	return mp
+}
+
+// sharedProvider is the id of the fixture's provider.
+func sharedProvider(t *testing.T, f *fixture) int64 {
+	ps, err := f.st.ListProviders()
+	if err != nil || len(ps) == 0 {
+		t.Fatal("no provider", err)
+	}
+	return ps[0].ID
 }

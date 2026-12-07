@@ -1,42 +1,46 @@
-{{define "title"}}Admin · Knitnox{{end}}
+{{define "title"}}Server · Knitnox{{end}}
 
 {{define "content"}}
 <div class="shell">
   {{template "sidebar" .}}
   <main class="main" id="main" tabindex="-1">
-    {{template "page-top" "Admin panel"}}
+    {{template "page-top" "Server"}}
     <div class="page-scroll">
       <div class="page wide">
-        <nav class="tabs" aria-label="Admin sections">
+        <nav class="tabs" aria-label="Server sections">
           <a href="/admin/providers" class="{{if eq .Tab "providers"}}is-active{{end}}">{{template "i-server"}}Providers</a>
-          <a href="/admin/users" class="{{if eq .Tab "users"}}is-active{{end}}">{{template "i-users"}}Users</a>
           <a href="/admin/usage" class="{{if eq .Tab "usage"}}is-active{{end}}">{{template "i-chart"}}Usage</a>
-          <a href="/admin/audit" class="{{if eq .Tab "audit"}}is-active{{end}}">{{template "i-list"}}Audit</a>
           <a href="/admin/settings" class="{{if eq .Tab "settings"}}is-active{{end}}">{{template "i-settings"}}Settings</a>
         </nav>
 
         {{if eq .Tab "providers"}}
-        <p class="lead">Shared providers are available to everyone. Their usage counts toward each user's quota.</p>
+        <p class="lead">The AI providers your chats can use: any service that speaks the OpenAI API, or a model on your own machine. Keys are encrypted and never shown again.</p>
         {{template "provider_form" .}}
         {{template "providers" .}}
 
-        {{else if eq .Tab "users"}}
-        <details class="card add-card">
-          <summary>{{template "i-user-plus"}}<span>Create a user</span></summary>
-          <form class="form-grid" method="post" action="/admin/users" data-reset
-                hx-post="/admin/users" hx-target="#users" hx-swap="outerHTML">
-            <input type="hidden" name="_csrf" value="{{.CSRF}}">
-            <label>Username <input name="username" required autocomplete="off"></label>
-            <label>Password <input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
-            <label>Role <select name="role"><option value="user">Member</option><option value="admin">Administrator</option></select></label>
-            <label>Token limit <input name="token_limit" type="number" min="0" placeholder="0 = unlimited"></label>
-            <label>Period <select name="period"><option value="monthly">Per month</option><option value="daily">Per day</option></select></label>
-            <div class="span-2"><button type="submit" class="btn primary">Create user</button></div>
-          </form>
-        </details>
-        {{template "users" .}}
-
         {{else if eq .Tab "usage"}}
+        {{if .Saved}}<div class="notice">{{template "i-check"}}Budget saved.</div>{{end}}
+        <div class="card stack" id="budget">
+          <div class="h-row"><h3 class="card-title">Token budget</h3>
+            {{template "tip-open" "What is this for?"}}A limit on how many tokens all chats together may use in a day or a month. When it is reached, the AI stops answering until the next day or month, and says so. It protects you from a bill that runs away, for example when an alarm rings often or a tool loops. <b>0 means no limit.</b>{{template "tip-close"}}
+          </div>
+          {{if gt .Quota.TokenLimit 0}}
+          <div class="usage-row"><span>{{fmtInt .Used}} / {{fmtInt .Quota.TokenLimit}} tokens</span><span class="muted">this {{if eq .Quota.Period "daily"}}day{{else}}month{{end}}</span></div>
+          <div class="meter"><span data-pct="{{pct .Used .Quota.TokenLimit}}"></span></div>
+          {{else}}
+          <p class="hint">{{fmtInt .Used}} tokens used this month. No limit is set.</p>
+          {{end}}
+          <form class="form-grid" method="post" action="/admin/budget">
+            <input type="hidden" name="_csrf" value="{{.CSRF}}">
+            <label>Tokens <small class="muted">0 = no limit</small><input name="token_limit" type="number" min="0" value="{{.Quota.TokenLimit}}"></label>
+            <label>Counted per
+              <select name="period">
+                <option value="monthly" {{if ne .Quota.Period "daily"}}selected{{end}}>month</option>
+                <option value="daily" {{if eq .Quota.Period "daily"}}selected{{end}}>day</option>
+              </select></label>
+            <div class="span-2"><button type="submit" class="btn primary">Save budget</button></div>
+          </form>
+        </div>
         <div class="row wrap">
           <div class="seg-links">
             {{range .Ranges}}<a class="{{if eq . $.Range}}is-active{{end}}" href="/admin/usage?range={{.}}">{{if eq . "today"}}Today{{else if eq . "7d"}}7 days{{else if eq . "30d"}}30 days{{else}}All time{{end}}</a>{{end}}
@@ -61,66 +65,28 @@
             </tbody>
           </table>
         </div>
-        <h2 class="sub">By user</h2>
-        <div class="table-card">
-          <table class="tbl">
-            <thead><tr><th>User</th><th>Model</th><th>Key</th><th class="num">Requests</th><th class="num">Input</th><th class="num">Output</th><th class="num">Cost</th></tr></thead>
-            <tbody>
-            {{range .ByUser}}
-            <tr><td><span class="user-cell"><span class="avatar xs">{{initial .Username}}</span>{{.Username}}</span></td><td class="mono">{{.ModelName}}</td>
-              <td><span class="badge">{{if .Billable}}Shared{{else}}Own key{{end}}</span></td>
-              <td class="num">{{fmtInt .Requests}}</td><td class="num">{{fmtInt .PromptTokens}}</td><td class="num">{{fmtInt .CompletionTokens}}</td><td class="num">{{fmtCost .Cost}}</td></tr>
-            {{else}}<tr><td colspan="7" class="empty-row">No usage in this period.</td></tr>{{end}}
-            </tbody>
-          </table>
-        </div>
-
-        {{else if eq .Tab "audit"}}
-        <p class="lead">Who changed what in the admin panel. The newest 300 entries are shown.</p>
-        <div class="table-card">
-          <table class="tbl">
-            <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Details</th></tr></thead>
-            <tbody>
-            {{range .Entries}}
-            <tr><td class="mono small">{{.CreatedAt}}</td><td>{{.ActorName}}</td><td><span class="badge">{{.Action}}</span></td><td>{{.Target}}</td><td class="muted small">{{.Details}}</td></tr>
-            {{else}}<tr><td colspan="5" class="empty-row">Nothing recorded yet.</td></tr>{{end}}
-            </tbody>
-          </table>
-        </div>
 
         {{else if eq .Tab "settings"}}
         {{if .Saved}}<div class="notice">{{template "i-check"}}Settings saved.</div>{{end}}
         <form class="stack" method="post" action="/admin/settings">
           <input type="hidden" name="_csrf" value="{{.CSRF}}">
           <div class="card">
-            <h3 class="card-title">Access</h3>
-            <label class="check"><input type="checkbox" name="allow_signup" value="1" {{if .S.AllowSignup}}checked{{end}}>
-              <span>Allow anyone to sign up<small>When off, only admins can create accounts (Admin → Users). Leave it off unless everyone who can open this address should be able to use it: each account can spend the shared AI providers.</small></span></label>
-            <div class="form-grid">
-              <label>Allowance for people who sign up (tokens) <small class="muted">how much of the shared models a new account may use · 0 = no limit</small><input name="signup_token_limit" type="number" min="0" value="{{.S.SignupTokenLimit}}"></label>
-              <label>Counted per
-                <select name="signup_period">
-                  <option value="monthly" {{if eq .S.SignupPeriod "monthly"}}selected{{end}}>month</option>
-                  <option value="daily" {{if eq .S.SignupPeriod "daily"}}selected{{end}}>day</option>
-                </select></label>
-            </div>
+            <h3 class="card-title">Network</h3>
             <label class="check"><input type="checkbox" name="block_private_urls" value="1" {{if .S.BlockPrivateURLs}}checked{{end}}>
-              <span>Keep users' own providers and tools away from this server's network<small>People can add their own AI providers and tool servers by address. When this is on, such an address may not point at this computer or its local network (for example another service on the same machine). Turn it on when not everyone with an account is fully trusted. Leave it off if people here run their own tool servers or Ollama on this machine or network. Shared providers that an admin adds always work.</small></span></label>
+              <span>Keep tool servers away from this computer's own network<small>You add tool servers by address. When this is on, such an address may not point at this computer or its local network (for example another service on the same machine), also not through a redirect. Leave it off if you run tool servers on this machine or network. AI providers are not affected: Ollama on this machine always works.</small></span></label>
           </div>
           <div class="card" id="share-links">
             <h3 class="card-title">Read-only links</h3>
             <label class="check"><input type="checkbox" name="share_links" value="1" {{if .S.ShareLinks}}checked{{end}}>
-              <span>Let people share a personal chat with a read-only link<small>Anyone who has such a link can read that chat <b>without an account</b>; nobody can write through it. The owner of the chat makes the link, decides whether tool results are shown, and can stop it at any time. When this is off, no link can be made and the existing ones stop working until it is on again. Groups are not affected: they are joined by invite and need an account.</small></span></label>
+              <span>Allow read-only links to chats<small>Anyone who has such a link can read that chat <b>without an account</b>; nobody can write through it. You make the link in a chat's panel, decide whether tool results are shown, and can stop it at any time. When this is off, no link can be made and the existing ones stop working until it is on again.</small></span></label>
           </div>
           <div class="card" id="feed">
             <h3 class="card-title">Feed</h3>
-            <label class="check"><input type="checkbox" name="feed_public" value="1" {{if .S.FeedPublic}}checked{{end}}>
-              <span>Let people share posts with everyone on this server<small>Each user has a <a href="/feed">Feed</a> of short posts. Posts are private unless their owner shares them. When this is off, nobody sees anyone else's posts. As an admin you can always take a shared post out of the public feed; its owner keeps it.</small></span></label>
-            <label class="feed-media-limit">Pictures, recordings and videos per person per day <small class="muted">made with the models you share under <a href="/admin/providers">Providers</a> (mark a model as Pictures, Voice or Video there) · 0 = no limit · a person's own models are never limited</small>
+            <label class="feed-media-limit">Pictures, recordings and videos per day <small class="muted">how many the AI may make in a day, with the models marked as Pictures, Voice or Video under <a href="/admin/providers">Providers</a> · 0 = no limit</small>
               <input name="feed_media_daily" type="number" min="0" max="10000" value="{{.S.FeedMediaDaily}}"></label>
           </div>
           <div class="card">
-            <h3 class="card-title">Queue, agent &amp; capacity</h3>
+            <h3 class="card-title">Queue, tools &amp; capacity</h3>
             <div class="form-grid">
               <label>Queued messages per chat <input name="queue_max" type="number" min="1" max="100" value="{{.S.QueueMax}}"></label>
               <label>Max tool steps per reply <input name="agent_max_steps" type="number" min="1" max="50" value="{{.S.AgentMaxSteps}}"></label>
@@ -129,12 +95,12 @@
               <label>Max replies generating at once <small class="muted">across all chats · 0 = unlimited</small><input name="max_parallel_runs" type="number" min="0" max="1000" value="{{.S.MaxParallelRuns}}"></label>
               <label>Tool approval timeout (minutes) <small class="muted">unanswered approvals are denied after this</small><input name="approval_timeout_min" type="number" min="1" max="1440" value="{{.S.ApprovalTimeoutMin}}"></label>
               <label>Give up on a silent model after (seconds) <small class="muted">if the AI provider sends nothing for this long, the reply fails instead of hanging · 0 = wait for ever</small><input name="llm_idle_seconds" type="number" min="0" max="3600" value="{{.S.LLMIdleSeconds}}"></label>
-              <label>Longest time for one reply (minutes) <small class="muted">a reply or agent run still going after this is stopped · 0 = no limit</small><input name="run_max_minutes" type="number" min="0" max="1440" value="{{.S.RunMaxMinutes}}"></label>
+              <label>Longest time for one reply (minutes) <small class="muted">a reply, or a chat's work after its alarm, still going after this is stopped · 0 = no limit</small><input name="run_max_minutes" type="number" min="0" max="1440" value="{{.S.RunMaxMinutes}}"></label>
             </div>
           </div>
           <div class="card" id="backups">
             <div class="h-row"><h3 class="card-title">Backups</h3>
-              {{template "tip-open" "What is saved?"}}A backup is a folder with a checked copy of the database (every chat, account and setting), the key that unlocks saved API keys, and all uploaded files. To go back to one: stop Knitnox, copy the folder's contents over the data folder, start it again. Keep the backup folder on a <b>different disk</b> than the data, or copy it elsewhere, so one broken disk cannot take both.{{template "tip-close"}}
+              {{template "tip-open" "What is saved?"}}A backup is a folder with a checked copy of the database (every chat and setting), the key that unlocks saved API keys, and all uploaded files. To go back to one: stop Knitnox, copy the folder's contents over the data folder, start it again. Keep the backup folder on a <b>different disk</b> than the data, or copy it elsewhere, so one broken disk cannot take both.{{template "tip-close"}}
             </div>
             {{if not .Backup.Dir}}
             <p class="muted">Automatic backups are off on this server (it was started with <span class="mono">KNITNOX_BACKUP_DIR=off</span>).</p>
@@ -155,19 +121,18 @@
           </div>
           <div class="card" id="housekeeping">
             <div class="h-row"><h3 class="card-title">Housekeeping</h3>
-              {{template "tip-open" "Why delete anything?"}}Some records are added for ever and nobody reads the old ones: one line for every AI call, one for every admin action, and every past run of every agent. Over the years they make the database large and slow to back up. Once an hour, the ones older than these limits are removed. <b>Chats, memories, tasks and posts are never removed here.</b>{{template "tip-close"}}
+              {{template "tip-open" "Why delete anything?"}}Some records are added for ever and nobody reads the old ones: one line for every AI call, and every time a chat worked by its alarm. Over the years they make the database large and slow to back up. Once an hour, the ones older than these limits are removed. <b>Chats, memories, tasks and posts are never removed here.</b>{{template "tip-close"}}
             </div>
             <div class="form-grid">
-              <label>Keep the usage log for (days) <small class="muted">quotas only need the current month · 0 = for ever</small><input name="usage_keep_days" type="number" min="0" max="36500" value="{{.S.UsageKeepDays}}"></label>
-              <label>Keep the audit log for (days) <small class="muted">0 = for ever</small><input name="audit_keep_days" type="number" min="0" max="36500" value="{{.S.AuditKeepDays}}"></label>
-              <label>Past runs kept per agent <small class="muted">older runs and their messages are removed · at least 20 · 0 = keep all</small><input name="agent_runs_keep" type="number" min="0" max="100000" value="{{.S.AgentRunsKeep}}"></label>
+              <label>Keep the usage log for (days) <small class="muted">the token budget only needs the current month · 0 = for ever</small><input name="usage_keep_days" type="number" min="0" max="36500" value="{{.S.UsageKeepDays}}"></label>
+              <label>Alarm wake-ups kept per chat <small class="muted">a chat that works by its alarm writes into itself each time; older wake-ups and their messages are removed · at least 20 · 0 = keep all</small><input name="alarm_runs_keep" type="number" min="0" max="100000" value="{{.S.AlarmRunsKeep}}"></label>
             </div>
           </div>
           <div class="card" id="memory">
             <div class="h-row"><h3 class="card-title">Long-term memory: smart search</h3>
-              {{template "tip-open" "What is this for?"}}Each user has a <a href="/memory">Memory</a> page with facts the AI saved for them. It always finds memories by matching words. An <b>embedding model</b> (a small, cheap model most providers offer) also lets it find memories that say the same thing in different words. Set one here and everyone gets it; users may still choose their own.{{template "tip-close"}}
+              {{template "tip-open" "What is this for?"}}Every chat has a memory: facts the AI saved there. It always finds memories by matching words. An <b>embedding model</b> (a small, cheap model most providers offer) also lets it find memories that say the same thing in different words. Set one here and every chat gets it.{{template "tip-close"}}
             </div>
-            <p class="hint">Optional. Pick one of the shared providers, or leave it empty to keep word search only. Changing the model makes every memory get prepared again, in the background.</p>
+            <p class="hint">Optional. Pick one of your providers, or leave it empty to keep word search only. Changing the model makes every memory get prepared again, in the background.</p>
             <div class="form-grid">
               <label>Provider
                 <select name="embed_provider_id">
@@ -207,59 +172,5 @@
       </div>
     </div>
   </main>
-</div>
-{{end}}
-
-{{define "users"}}
-<div id="users" class="table-card">
-  <table class="tbl users-tbl">
-    <thead><tr><th>User</th><th>Quota</th><th>Used this period</th><th class="num">Actions</th></tr></thead>
-    <tbody>
-    {{range .Users}}
-    <tr class="{{if .Disabled}}is-off{{end}}">
-      <td>
-        <span class="user-cell"><span class="avatar sm">{{initial .Username}}</span>
-          <span><b>{{.Username}}</b>{{if eq .Role "admin"}} <span class="badge">Admin</span>{{end}}{{if .Disabled}} <span class="badge">Disabled</span>{{end}}<br>
-          <small class="muted">joined {{short .CreatedAt}}</small></span></span>
-      </td>
-      <td>
-        <form class="quota-form" hx-post="/admin/users/{{.ID}}/quota" hx-target="#users" hx-swap="outerHTML">
-          <input name="token_limit" type="number" min="0" value="{{.TokenLimit}}" title="0 = unlimited" aria-label="Token limit">
-          <select name="period" aria-label="Period">
-            <option value="monthly" {{if eq .Period "monthly"}}selected{{end}}>/ month</option>
-            <option value="daily" {{if eq .Period "daily"}}selected{{end}}>/ day</option>
-          </select>
-          <button type="submit" class="btn sm">Save</button>
-        </form>
-      </td>
-      <td class="usage-cell">
-        <div>{{fmtInt .Used}}{{if gt .TokenLimit 0}} <span class="muted">/ {{fmtInt .TokenLimit}}</span>{{else}} <span class="muted">· no limit</span>{{end}}</div>
-        {{if gt .TokenLimit 0}}<div class="meter"><span data-pct="{{pct .Used .TokenLimit}}"></span></div>{{end}}
-      </td>
-      <td class="num">
-        {{if ne .ID $.Me.ID}}
-        <details class="row-menu">
-          <summary class="icon-btn" aria-label="Actions for {{.Username}}">{{template "i-more"}}</summary>
-          <div class="menu">
-            <button hx-post="/admin/users/{{.ID}}/toggle-admin" hx-target="#users" hx-swap="outerHTML">{{template "i-shield"}}{{if eq .Role "admin"}}Remove admin{{else}}Make admin{{end}}</button>
-            <button hx-post="/admin/users/{{.ID}}/toggle-disabled" hx-target="#users" hx-swap="outerHTML">{{template "i-power"}}{{if .Disabled}}Enable account{{else}}Disable account{{end}}</button>
-            <form class="menu-form" hx-post="/admin/users/{{.ID}}/password" data-reset>
-              <input name="password" type="password" placeholder="New password" minlength="8" required autocomplete="new-password" aria-label="New password for {{.Username}}">
-              <button type="submit" class="btn sm">Set</button>
-            </form>
-            <form class="menu-form" hx-post="/admin/users/{{.ID}}/username" hx-target="#users" hx-swap="outerHTML">
-              <input name="username" value="{{.Username}}" minlength="3" maxlength="32" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="New username for {{.Username}}">
-              <button type="submit" class="btn sm">Rename</button>
-            </form>
-            <div class="menu-sep"></div>
-            <button class="danger-text" hx-post="/admin/users/{{.ID}}/delete" hx-target="#users" hx-swap="outerHTML" hx-confirm="Delete {{.Username}} and all their chats?">{{template "i-trash"}}Delete user</button>
-          </div>
-        </details>
-        {{else}}<span class="muted small">You</span>{{end}}
-      </td>
-    </tr>
-    {{end}}
-    </tbody>
-  </table>
 </div>
 {{end}}

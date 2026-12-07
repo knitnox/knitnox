@@ -113,11 +113,11 @@ func waitMedia(t *testing.T, f *fixture, userID, postID int64) *store.FeedPost {
 	return nil
 }
 
-// sharedProvider is the id of the fixture's shared provider.
+// sharedProvider is the id of the fixture's provider.
 func sharedProvider(t *testing.T, f *fixture) int64 {
-	ps, err := f.st.ListProviders(nil)
+	ps, err := f.st.ListProviders()
 	if err != nil || len(ps) == 0 {
-		t.Fatal("no shared provider", err)
+		t.Fatal("no provider", err)
 	}
 	return ps[0].ID
 }
@@ -149,7 +149,7 @@ func TestFeedMedia(t *testing.T) {
 		}
 	}
 	// Chat lists never show them.
-	if opts, _ := f.st.ModelOptions(f.owner); len(opts) != 1 || opts[0].ModelName != "fake-model" {
+	if opts, _ := f.st.ModelOptions(); len(opts) != 1 || opts[0].ModelName != "fake-model" {
 		t.Fatalf("chat models = %+v", opts)
 	}
 	ts = feedTools(f, f.owner, ai, 0, true)
@@ -253,28 +253,14 @@ func TestFeedMediaDailyLimit(t *testing.T) {
 	if _, err := post(); err == nil || !strings.Contains(err.Error(), "today's limit of 2") {
 		t.Fatalf("the daily limit did not hold: %v", err)
 	}
-	// Another person has their own count.
-	bob, _ := f.st.CreateUser("bob", "x", "user")
-	if id, err := f.eng.CreateFeedPost(bob, store.FeedPostInput{Body: "Mine.", MediaKind: store.MediaImage, MediaPrompt: "a tree"}, store.FeedActor{}, 0); err != nil {
-		t.Fatal(err)
-	} else {
-		waitMedia(t, f, bob, id)
-	}
-	// With a model of their own the limit does not apply, and the choice wins over the server's model.
-	own, _ := f.st.CreateProvider(&f.owner, "mine", mp.URL, "key")
+	// A chosen model wins over the first one of its kind, and the limit still counts.
+	own, _ := f.st.CreateProvider("mine", mp.URL, "key")
 	f.st.CreateModelKind(own, "my-img", store.ModelImage, 0, 0, 0, false)
 	f.st.SaveFeedModels(f.owner, store.FeedModels{Image: f.st.ModelIDByName(own, "my-img")})
-	if m, p, _ := f.st.FeedMediaModel(f.owner, store.MediaImage); m == nil || m.Name != "my-img" || p.IsGlobal() {
+	if m, _, _ := f.st.FeedMediaModel(f.owner, store.MediaImage); m == nil || m.Name != "my-img" {
 		t.Fatalf("chosen model = %+v", m)
 	}
-	id, err := post()
-	if err != nil {
-		t.Fatalf("an own model was limited: %v", err)
-	}
-	waitMedia(t, f, f.owner, id)
-	// Bob cannot be given alice's model: his feed falls back to the server's.
-	f.st.SaveFeedModels(bob, store.FeedModels{Image: f.st.ModelIDByName(own, "my-img")})
-	if m, _, _ := f.st.FeedMediaModel(bob, store.MediaImage); m == nil || m.Name != "img-1" {
-		t.Fatalf("bob's model = %+v", m)
+	if _, err := post(); err == nil {
+		t.Fatal("the limit stopped counting after another model was chosen")
 	}
 }

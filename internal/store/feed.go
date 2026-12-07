@@ -12,11 +12,11 @@ import (
 	"time"
 )
 
-// Feed: short posts in one place. A person, the AI in their chats and their
-// agents (when allowed) post into the person's feed, so every post records who
-// wrote it. A post is private unless its owner shares it with everyone on this
-// server. Deleting moves a post to the bin, where it can be restored for
-// FeedBinDays. Only the owner can change, share or delete a post.
+// Feed: short posts in one place. The owner and the AI in the chats post into
+// it, so every post records who wrote it. Deleting moves a post to the bin,
+// where it can be restored for FeedBinDays. The "public" column and the read
+// counts are from the time there were several accounts: every post is private
+// now (migration 020) and nothing sets them.
 
 // Limits and fixed values.
 const (
@@ -28,18 +28,13 @@ const (
 	FeedKeepDefault = 30       // days a post is kept unless its owner chose otherwise
 	FeedChartPoints = 24
 	FeedBinDays     = 30
-	FeedDailyMax    = 50 // most posts per day an agent can be allowed
-	FeedDailyDef    = 5
+	FeedAlarmDaily  = 10 // posts the alarm wake-ups of one chat can add per day
 
-	FeedByUser  = "user"
-	FeedByAI    = "ai"
-	FeedByAgent = "agent"
+	FeedByUser = "user"
+	FeedByAI   = "ai"
 
 	FeedPrivate = "private"
 	FeedPublic  = "public"
-
-	FeedAccessNone = "none"
-	FeedAccessPost = "post"
 
 	FeedViewMine   = "mine"   // my own posts, private and public
 	FeedViewPublic = "public" // what everyone shared
@@ -107,18 +102,9 @@ func (s *Store) SetFeedSeen(userID, postID int64) error {
 
 // FeedActor says who is posting.
 type FeedActor struct {
-	Kind     string // FeedByUser | FeedByAI | FeedByAgent
-	Name     string // the agent's name
-	AgentID  int64
+	Kind     string // FeedByUser | FeedByAI
 	ThreadID int64  // chat the post came from
-	Notice   string // FeedNoticeProblem | FeedNoticeRecovered: written by Knitnox about the agent, "" otherwise
 }
-
-// Posts Knitnox writes about an agent (feed_posts.notice).
-const (
-	FeedNoticeProblem   = "problem"   // the agent started having trouble
-	FeedNoticeRecovered = "recovered" // it works again
-)
 
 // FeedChart is a small chart the server draws: bars or a line, one number per label.
 type FeedChart struct {
@@ -185,10 +171,9 @@ type FeedPost struct {
 	Public         bool
 	CreatedBy      string
 	ActorName      string
-	AgentID        int64
 	SourceThreadID int64
 	SourceTitle    string
-	Notice         string // "" | problem | recovered: Knitnox reporting on the agent, not the agent itself
+	Notice         string // "" | problem | recovered: written by Knitnox about an agent, before agents became chats
 	Reads          int    // other people who were shown this post (public posts)
 	SVGW, SVGH     int    // the picture's own size, 0 when it does not say
 	MediaKind      string // "" | image | voice | video: made by an AI model
@@ -236,7 +221,7 @@ type FeedPhoto struct {
 // CreateFeedPost adds a post to userID's feed.
 func (s *Store) CreateFeedPost(userID int64, in FeedPostInput, by FeedActor) (int64, error) {
 	kind := by.Kind
-	if kind != FeedByAI && kind != FeedByAgent {
+	if kind != FeedByAI {
 		kind = FeedByUser
 	}
 	svgMax := FeedSVGMax
@@ -266,16 +251,9 @@ func (s *Store) CreateFeedPost(userID int64, in FeedPostInput, by FeedActor) (in
 	if in.Public {
 		visibility = FeedPublic
 	}
-	var agent, thread any
-	if by.AgentID > 0 {
-		agent = by.AgentID
-	}
+	var thread any
 	if by.ThreadID > 0 {
 		thread = by.ThreadID
-	}
-	notice := ""
-	if kind == FeedByAgent && (by.Notice == FeedNoticeProblem || by.Notice == FeedNoticeRecovered) {
-		notice = by.Notice
 	}
 	mediaStatus := ""
 	switch in.MediaKind {
@@ -297,10 +275,10 @@ func (s *Store) CreateFeedPost(userID int64, in FeedPostInput, by FeedActor) (in
 		in.MediaKind, mediaStatus, in.MediaPrompt, in.MediaShared = MediaImage, MediaReady, "", false
 		mime, w, h = in.Photo.Mime, in.Photo.W, in.Photo.H
 	}
-	res, err := s.DB.Exec(`INSERT INTO feed_posts(user_id, body, report, chart, svg, visibility, created_by, actor_name, agent_id, source_thread_id,
-		media_kind, media_status, media_prompt, media_shared, notice, media_file, media_mime, media_w, media_h, media_own)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, userID, body, clip(strings.TrimSpace(in.Report), FeedReportMax), chart, svg,
-		visibility, kind, clip(by.Name, 60), agent, thread, in.MediaKind, mediaStatus, clip(strings.TrimSpace(in.MediaPrompt), FeedMediaPromptMax), b2i(in.MediaShared), notice,
+	res, err := s.DB.Exec(`INSERT INTO feed_posts(user_id, body, report, chart, svg, visibility, created_by, source_thread_id,
+		media_kind, media_status, media_prompt, media_shared, media_file, media_mime, media_w, media_h, media_own)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, userID, body, clip(strings.TrimSpace(in.Report), FeedReportMax), chart, svg,
+		visibility, kind, thread, in.MediaKind, mediaStatus, clip(strings.TrimSpace(in.MediaPrompt), FeedMediaPromptMax), b2i(in.MediaShared),
 		file, mime, w, h, b2i(in.Photo != nil))
 	if err != nil {
 		if file != "" {
@@ -424,7 +402,7 @@ func (s *Store) PurgeOldFeedPosts() (int, error) {
 }
 
 const feedCols = `p.id, p.user_id, u.username, p.body, p.report, p.chart, substr(p.svg, 1, 700), p.visibility = 'public', p.created_by, p.actor_name,
-	COALESCE(p.agent_id, 0), COALESCE(p.source_thread_id, 0), COALESCE(th.title, ''),
+	COALESCE(p.source_thread_id, 0), COALESCE(th.title, ''),
 	(SELECT COUNT(*) FROM feed_reads r WHERE r.post_id = p.id), COALESCE(p.edited_at, ''), COALESCE(p.deleted_at, ''), p.created_at,
 	p.media_kind, p.media_status, p.media_file, p.media_mime, p.media_prompt, p.media_note, p.media_w, p.media_h, p.notice, p.media_own, p.kept`
 const feedFrom = ` FROM feed_posts p JOIN users u ON u.id = p.user_id LEFT JOIN threads th ON th.id = p.source_thread_id `
@@ -436,7 +414,7 @@ func scanFeed(rows *sql.Rows) ([]FeedPost, error) {
 		var p FeedPost
 		var chart, svgHead string
 		if err := rows.Scan(&p.ID, &p.UserID, &p.Username, &p.Body, &p.Report, &chart, &svgHead, &p.Public, &p.CreatedBy, &p.ActorName,
-			&p.AgentID, &p.SourceThreadID, &p.SourceTitle, &p.Reads, &p.EditedAt, &p.DeletedAt, &p.CreatedAt,
+			&p.SourceThreadID, &p.SourceTitle, &p.Reads, &p.EditedAt, &p.DeletedAt, &p.CreatedAt,
 			&p.MediaKind, &p.MediaStatus, &p.MediaFile, &p.MediaMime, &p.MediaPrompt, &p.MediaNote, &p.MediaW, &p.MediaH, &p.Notice, &p.MediaOwn, &p.Kept); err != nil {
 			return nil, err
 		}
@@ -500,8 +478,7 @@ func (s *Store) FeedSVG(viewerID, id int64, publicOn bool) (string, error) {
 // FeedFilter selects posts for one viewer. Posts are paged by id, newest first.
 type FeedFilter struct {
 	View     string // FeedViewMine | FeedViewPublic | FeedViewAll | FeedViewBin
-	From     string // "" = anyone; FeedByUser | FeedByAI | FeedByAgent
-	Agent    string // only posts by the agent with this name
+	From     string // "" = anyone; FeedByUser | FeedByAI
 	Query    string // only posts whose text or report contains this
 	BeforeID int64  // only posts older than this one (0 = from the newest)
 	AfterID  int64  // only posts newer than this one
@@ -522,13 +499,9 @@ func (f FeedFilter) where(viewerID int64) (string, []any) {
 		where = `p.user_id = ? AND p.deleted_at IS NULL`
 	}
 	switch f.From {
-	case FeedByUser, FeedByAI, FeedByAgent:
+	case FeedByUser, FeedByAI:
 		where += ` AND p.created_by = ?`
 		args = append(args, f.From)
-	}
-	if f.Agent != "" {
-		where += ` AND p.created_by = 'agent' AND p.actor_name = ?`
-		args = append(args, f.Agent)
 	}
 	if q := strings.ToLower(strings.TrimSpace(f.Query)); q != "" {
 		where += ` AND (lower(p.body) LIKE ? ESCAPE '\' OR lower(p.report) LIKE ? ESCAPE '\')`
@@ -599,38 +572,11 @@ func (s *Store) MarkFeedRead(viewerID int64, posts []FeedPost) {
 	}
 }
 
-// FeedAgentNames lists the agents that have posts in the user's feed, by name.
-func (s *Store) FeedAgentNames(userID int64) []string {
-	rows, err := s.DB.Query(`SELECT DISTINCT actor_name FROM feed_posts
-		WHERE user_id = ? AND created_by = 'agent' AND actor_name != '' AND deleted_at IS NULL ORDER BY actor_name LIMIT 40`, userID)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var name string
-		if rows.Scan(&name) == nil {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
-// FeedAgentPostsSince counts the posts an agent added since a moment (UTC text
-// time), including ones that were deleted since: the daily limit is about how
-// much it writes.
-func (s *Store) FeedAgentPostsSince(agentID int64, since string) int {
+// FeedThreadPostsSince counts the posts the AI added from one chat since a
+// moment (UTC text time), including ones that were deleted since: the daily
+// limit of alarm wake-ups is about how much they write.
+func (s *Store) FeedThreadPostsSince(threadID int64, since string) int {
 	var n int
-	s.DB.QueryRow(`SELECT COUNT(*) FROM feed_posts WHERE agent_id = ? AND created_at >= ? AND notice = ''`, agentID, since).Scan(&n)
+	s.DB.QueryRow(`SELECT COUNT(*) FROM feed_posts WHERE source_thread_id = ? AND created_by = 'ai' AND created_at >= ?`, threadID, since).Scan(&n)
 	return n
-}
-
-// SetAgentFeedAccess sets whether an agent may post to its owner's feed, and how often per day.
-func (s *Store) SetAgentFeedAccess(agentID int64, level string, daily int) error {
-	if level != FeedAccessPost {
-		level = FeedAccessNone
-	}
-	_, err := s.DB.Exec(`UPDATE agents SET feed_access = ?, feed_daily = ? WHERE id = ?`, level, min(max(daily, 1), FeedDailyMax), agentID)
-	return err
 }

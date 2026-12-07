@@ -19,38 +19,32 @@ type turnCtx struct {
 	settings    store.Settings
 	model       *store.Model
 	provider    *store.Provider
-	billable    bool // global provider: counts toward the author's quota
-	group       bool // the thread is a group (store.KindGroup), however many people are in it
-	members     []store.Member
-	ownerInstr  string           // thread owner's personal instructions (personal chats only)
-	agent       *store.Agent     // set when the thread belongs to an agent
-	connected   []store.Agent    // agents this chat manages (personal chats only)
-	refs        []store.GroupRef // groups this personal chat may look into (see groups.go)
-	loc         *time.Location   // time zone of the person this run works for
-	memory      store.MemOwner   // the memory this run may use: a person's or the group's (UserID 0 = none)
-	memoryWrite bool             // false for agents: they only read
-	planOn      bool             // this run may use its owner's Plan Book
-	planWrite   bool             // false = read only
-	feedOn      bool             // this run may post to its owner's feed
-	feedDaily   int              // posts per day (agents only; 0 = no limit)
-	feedMedia   string           // what else a post can carry here, in a sentence ("" = nothing)
-	pictureOn   bool             // the make_picture tool is offered
-	callMsgID   int64            // the AI message whose tool calls are being run (pictures are linked to it)
+	ownerInstr  string         // the owner's custom instructions for every chat
+	alarm       bool           // the chat's alarm started this run: it works without the earlier messages (alarm.go)
+	alarmPrompt string         // the prompt the alarm rang with
+	loc         *time.Location // the owner's time zone
+	memory      store.MemOwner // the chat's own memory (UserID 0 = switched off)
+	memoryWide  bool           // the run may also read the memory of the other chats
+	stateOn     bool           // the run has the chat's note and task tools (chatstate.go)
+	alarmOn     bool           // the run may set the chat's alarm
+	feedOn      bool           // this run may post to the feed
+	feedDaily   int            // posts per day (alarm wake-ups only; 0 = no limit)
+	feedMedia   string         // what else a post can carry here, in a sentence ("" = nothing)
+	pictureOn   bool           // the make_picture tool is offered
+	callMsgID   int64          // the AI message whose tool calls are being run (pictures are linked to it)
 }
 
-// execute runs the agent loop for one queued user turn. It returns the number
-// of LLM steps taken.
+// execute runs the tool loop for one queued run: a turn somebody sent, or a
+// wake-up by the chat's alarm. It returns the number of LLM steps taken.
 func (e *Engine) execute(ctx context.Context, run *store.Run) (int, error) {
 	tc, err := e.prepare(run)
 	if err != nil {
 		return 0, err
 	}
-	if tc.billable {
-		if err := e.checkQuota(run.AuthorUserID); err != nil {
-			return 0, err
-		}
+	if err := e.checkQuota(tc.thread.OwnerUserID); err != nil {
+		return 0, err
 	}
-	if tc.agent == nil { // agent runs start fresh: nothing to title or compact
+	if !tc.alarm { // a wake-up starts fresh: nothing to title or compact
 		e.autoTitle(tc)
 		if err := e.maybeCompact(ctx, tc); err != nil {
 			if ctx.Err() != nil {
@@ -73,29 +67,29 @@ func (e *Engine) execute(ctx context.Context, run *store.Run) (int, error) {
 
 	var msgs []llm.Message
 	maxSteps := max(tc.settings.AgentMaxSteps, 1)
-	if tc.agent != nil {
-		msgs, err = e.buildAgentContext(tc)
-		maxSteps = max(tc.agent.MaxSteps, 1)
+	if tc.alarm {
+		msgs, err = e.buildAlarmContext(tc)
 	} else {
 		msgs, err = e.buildContext(tc)
 	}
 	if err != nil {
 		return 0, err
 	}
-	if len(tc.connected) > 0 {
-		msgs[0].Content += connectedAgentsNote(tc.connected)
-	}
+	// What follows is the same on every turn of a chat, so the start of the
+	// prompt does not change (see clock.go).
 	if tc.memory.UserID > 0 {
-		msgs[0].Content += e.memoryNote(tc.memory, tc.memoryWrite)
+		msgs[0].Content += memoryNote(tc.memoryWide)
 	}
-	if len(tc.refs) > 0 {
-		msgs[0].Content += groupRefsNote(tc.refs)
-	}
-	if tc.planOn {
-		msgs[0].Content += planNote(tc.planWrite)
+	if !tc.alarm { // a wake-up is told about its note, tasks and alarm in its own words
+		if tc.stateOn {
+			msgs[0].Content += stateNote
+		}
+		if tc.alarmOn {
+			msgs[0].Content += alarmNote
+		}
 	}
 	if tc.feedOn {
-		msgs[0].Content += feedNote(tc.agent != nil, tc.feedDaily, tc.feedMedia)
+		msgs[0].Content += feedNote(tc.alarm, tc.feedDaily, tc.feedMedia)
 	}
 	if tc.pictureOn {
 		msgs[0].Content += pictureNote
@@ -105,8 +99,8 @@ func (e *Engine) execute(ctx context.Context, run *store.Run) (int, error) {
 	for {
 		steps++
 		final := steps > maxSteps // limit reached: one last call without tools
-		if tc.billable && steps > 1 {
-			if err := e.checkQuota(run.AuthorUserID); err != nil {
+		if steps > 1 {
+			if err := e.checkQuota(tc.thread.OwnerUserID); err != nil {
 				return steps - 1, err
 			}
 		}
@@ -160,7 +154,7 @@ func (e *Engine) execute(ctx context.Context, run *store.Run) (int, error) {
 	}
 }
 
-// prepare loads the thread, model, provider and decides who pays.
+// prepare loads the chat, its model and its provider.
 func (e *Engine) prepare(run *store.Run) (*turnCtx, error) {
 	tc := &turnCtx{run: run}
 	var err error
@@ -170,29 +164,16 @@ func (e *Engine) prepare(run *store.Run) (*turnCtx, error) {
 	if tc.thread, err = e.st.ThreadByID(run.ThreadID); err != nil {
 		return nil, err
 	}
-	if tc.members, err = e.st.ThreadMembers(run.ThreadID); err != nil {
-		return nil, err
-	}
-	if tc.agent, err = e.st.AgentByThread(run.ThreadID); err != nil {
-		return nil, err
-	}
-	// What a chat is was decided when it was made and never changes, so the
-	// tools it gets (and with them the start of the prompt) do not change when
-	// somebody joins or leaves.
-	tc.group = tc.thread.IsGroup() && tc.agent == nil
-	// Whose clock the run goes by: the owner's time zone in their own chat,
-	// the server's in a group, where people may be in different zones.
-	tc.loc = time.Local
-	if !tc.group {
-		tc.loc = time.UTC
-		if u, err := e.st.UserByID(tc.thread.OwnerUserID); err == nil {
-			tc.loc = u.Location()
+	if tc.alarm = run.IsAlarm(); tc.alarm {
+		if own, err := e.st.RunMessages(run.ID); err == nil && len(own) > 0 {
+			tc.alarmPrompt = own[0].Content
 		}
 	}
-	if !tc.group && tc.agent == nil {
-		if owner, err := e.st.UserByID(tc.thread.OwnerUserID); err == nil {
-			tc.ownerInstr = strings.TrimSpace(owner.Instructions)
-		}
+	// The run goes by the owner's clock (UTC while their time zone is not known).
+	tc.loc = time.UTC
+	if owner, err := e.st.UserByID(tc.thread.OwnerUserID); err == nil {
+		tc.loc = owner.Location()
+		tc.ownerInstr = strings.TrimSpace(owner.Instructions)
 	}
 	if !tc.thread.ModelID.Valid {
 		return nil, errors.New("no model selected for this chat")
@@ -209,22 +190,11 @@ func (e *Engine) prepare(run *store.Run) (*turnCtx, error) {
 	if !tc.provider.Enabled {
 		return nil, errors.New("the provider for this model is disabled")
 	}
-	tc.billable = tc.provider.IsGlobal()
-	if !tc.billable {
-		owner := tc.provider.OwnerUserID.Int64
-		switch {
-		case owner == run.AuthorUserID:
-			// spending your own key
-		case tc.group && owner == tc.thread.OwnerUserID:
-			// the group's admin chose one of their own models for the group,
-			// and so pays for everybody's messages in it
-		default:
-			return nil, errors.New("this chat uses a personal API key that is not yours")
-		}
-	}
 	return tc, nil
 }
 
+// checkQuota refuses a turn once the owner's token budget for the day or
+// month is used up (Server → Usage; no budget = no limit).
 func (e *Engine) checkQuota(userID int64) error {
 	q, err := e.st.QuotaFor(userID)
 	if err != nil || q.TokenLimit == 0 {
@@ -235,7 +205,11 @@ func (e *Engine) checkQuota(userID int64) error {
 		return err
 	}
 	if used >= q.TokenLimit {
-		return fmt.Errorf("token quota exceeded (%d of %d used this %s period)", used, q.TokenLimit, q.Period)
+		when := "this month"
+		if q.Period == "daily" {
+			when = "today"
+		}
+		return fmt.Errorf("the token budget for %s is used up (%d of %d tokens); raise it under Server → Usage", when, used, q.TokenLimit)
 	}
 	return nil
 }
@@ -269,29 +243,19 @@ func (e *Engine) autoTitle(tc *turnCtx) {
 	}
 }
 
-// SystemPrompt assembles the system message for a thread: the global prompt,
-// how to read the time stamps on user messages (their clock is loc; nil = UTC),
-// custom instructions and group-chat guidance. It contains no date or time
-// itself, so it stays identical between turns (see clock.go).
-func SystemPrompt(global string, t *store.Thread, ownerInstr string, members []store.Member, loc *time.Location) string {
+// SystemPrompt assembles the system message for a chat: the global prompt,
+// how to read the time stamps on user messages (their clock is loc; nil = UTC)
+// and the custom instructions. It contains no date or time itself, so it
+// stays identical between turns (see clock.go).
+func SystemPrompt(global string, t *store.Thread, ownerInstr string, loc *time.Location) string {
 	var sys strings.Builder
 	sys.WriteString(global)
-	sys.WriteString("\n\n" + clockGuide(loc, t.IsGroup()))
+	sys.WriteString("\n\n" + clockGuide(loc))
 	if ownerInstr != "" {
 		sys.WriteString("\n\nThe user's custom instructions:\n" + ownerInstr)
 	}
 	if ti := strings.TrimSpace(t.Instructions); ti != "" {
 		sys.WriteString("\n\nInstructions for this chat:\n" + ti)
-	}
-	if t.IsGroup() {
-		names := make([]string, 0, len(members))
-		for _, m := range members {
-			names = append(names, m.Username)
-		}
-		fmt.Fprintf(&sys, "\n\nThis is a group conversation between several people (%s) and you. "+
-			"After the time line, each user message gives the sender's name in brackets, like [name]. "+
-			"Address people by name when it helps. Never start your own reply with a bracketed name.",
-			strings.Join(names, ", "))
 	}
 	return sys.String()
 }
@@ -305,7 +269,7 @@ const (
 
 // buildContext assembles: system prompt, summary, recent history, current turn.
 func (e *Engine) buildContext(tc *turnCtx) ([]llm.Message, error) {
-	msgs := []llm.Message{{Role: "system", Content: SystemPrompt(tc.settings.SystemPrompt, tc.thread, tc.ownerInstr, tc.members, tc.loc)}}
+	msgs := []llm.Message{{Role: "system", Content: SystemPrompt(tc.settings.SystemPrompt, tc.thread, tc.ownerInstr, tc.loc)}}
 	if tc.thread.Summary != "" {
 		msgs = append(msgs, llm.Message{Role: "system",
 			Content: "Summary of the earlier conversation (older messages were compacted):\n\n" + tc.thread.Summary})
@@ -344,22 +308,38 @@ func (e *Engine) buildContext(tc *turnCtx) ([]llm.Message, error) {
 	}
 
 	now := timeStamp(time.Now(), tc.loc)
+	newest := -1 // the user message this turn answers
 	for i, m := range all {
 		// Earlier messages keep the time they were sent, so their text never
 		// changes; the turn being answered carries the time right now.
 		stamp := now
 		if i < len(history) {
 			stamp = messageStamp(m.CreatedAt, tc.loc)
+			if m.Role == "user" && m.RunKind == store.RunAlarm {
+				stamp += " " + alarmMark // nobody typed this one
+			}
 		}
-		lm := toLLM(m, tc.group, stamp)
+		lm := toLLM(m, stamp)
 		files := atts[m.ID]
 		if len(files) > 0 {
 			lm.Content = attachContext(e, lm, files, tc.model.Vision, imgRecent[m.RunID], fileRecent[m.RunID])
 		}
 		msgs = append(msgs, *lm)
+		if i >= len(history) && m.Role == "user" {
+			newest = len(msgs) - 1
+		}
+	}
+	// What the chat keeps right now goes at the very end, where it changes
+	// nothing that came before it.
+	if newest >= 0 {
+		msgs[newest].Content += e.chatState(tc)
 	}
 	return msgs, nil
 }
+
+// alarmMark follows the time stamp of a message that was not typed by anybody:
+// the prompt the chat's alarm rang with, kept in the history of later turns.
+const alarmMark = "(the chat's alarm rang with the prompt below; nobody typed it)"
 
 // attachContext adds a message's attachments to its LLM form: images become
 // image parts (vision models, recent turns), documents become inline text.
@@ -403,13 +383,10 @@ func attachContext(e *Engine, lm *llm.Message, files []store.Attachment, vision,
 
 // toLLM turns a stored message into its form for the model. A user message
 // gets stamp (the time it was sent, "" for none) on a line of its own.
-func toLLM(m store.Message, group bool, stamp string) *llm.Message {
+func toLLM(m store.Message, stamp string) *llm.Message {
 	switch m.Role {
 	case "user":
 		c := m.Content
-		if group {
-			c = "[" + m.AuthorName + "]: " + c
-		}
 		if stamp != "" {
 			c = stamp + "\n" + c
 		}
@@ -459,7 +436,7 @@ func (e *Engine) streamStep(ctx context.Context, tc *turnCtx, msgs []llm.Message
 	}
 
 	req := llm.Request{BaseURL: tc.provider.BaseURL, APIKey: tc.provider.APIKey, Model: tc.model.Name,
-		Messages: msgs, Tools: defs, OnReasoning: onReasoning, IdleTimeout: idleTimeout(tc.settings), UserURL: !tc.provider.IsGlobal()}
+		Messages: msgs, Tools: defs, OnReasoning: onReasoning, IdleTimeout: idleTimeout(tc.settings)}
 	var res *llm.Result
 	for attempt := 0; ; attempt++ {
 		res, err = llm.Stream(ctx, req, onDelta)
@@ -513,7 +490,7 @@ func (e *Engine) streamStep(ctx context.Context, tc *turnCtx, msgs []llm.Message
 	return res, msgID, nil
 }
 
-// idleTimeout turns the admin setting into the llm package's form.
+// idleTimeout turns the server setting into the llm package's form.
 func idleTimeout(st store.Settings) time.Duration {
 	if st.LLMIdleSeconds <= 0 {
 		return -1 // never give up
@@ -524,7 +501,7 @@ func idleTimeout(st store.Settings) time.Duration {
 func (e *Engine) recordUsage(tc *turnCtx, kind string, userID int64, m *store.Model, p *store.Provider, in []llm.Message, res *llm.Result) {
 	entry := store.UsageEntry{
 		UserID: userID, ThreadID: tc.thread.ID, ProviderID: p.ID, ModelName: m.Name,
-		Kind: kind, Billable: p.IsGlobal(),
+		Kind: kind, Billable: true,
 	}
 	if res.Usage != nil {
 		entry.PromptTokens, entry.CompletionTokens = res.Usage.PromptTokens, res.Usage.CompletionTokens
@@ -556,11 +533,7 @@ func (e *Engine) ContextEstimate(t *store.Thread) (used, window int) {
 	if err != nil {
 		return 0, 0
 	}
-	if a, _ := e.st.AgentByThread(t.ID); a != nil { // agents rebuild their context every run
-		return llm.EstimateTokens(e.agentPrompt(a)), m.ContextWindow
-	}
-	members, _ := e.st.ThreadMembers(t.ID)
-	used = llm.EstimateTokens(SystemPrompt(st.SystemPrompt, t, "", members, nil)) + llm.EstimateTokens(t.Summary)
+	used = llm.EstimateTokens(SystemPrompt(st.SystemPrompt, t, "", nil)) + llm.EstimateTokens(t.Summary)
 	history, err := e.st.HistoryMessages(t.ID, t.CompactedUntilRun, 1<<62)
 	if err != nil {
 		return 0, 0

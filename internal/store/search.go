@@ -30,7 +30,7 @@ func ftsQuery(q string) string {
 	return strings.Join(terms, " ")
 }
 
-// SearchMessages finds messages in chats the user belongs to.
+// SearchMessages finds messages in the owner's chats.
 func (s *Store) SearchMessages(userID int64, q string, limit int) ([]SearchHit, error) {
 	fq := ftsQuery(q)
 	if fq == "" {
@@ -41,9 +41,8 @@ func (s *Store) SearchMessages(userID int64, q string, limit int) ([]SearchHit, 
 		FROM messages_fts f
 		JOIN messages m ON m.id = f.rowid
 		JOIN threads t ON t.id = m.thread_id
-		JOIN thread_members tm ON tm.thread_id = t.id AND tm.user_id = ?
 		LEFT JOIN users u ON u.id = m.author_user_id
-		WHERE messages_fts MATCH ? AND m.role IN ('user', 'assistant')
+		WHERE t.owner_user_id = ? AND messages_fts MATCH ? AND m.role IN ('user', 'assistant')
 		ORDER BY bm25(messages_fts), m.id DESC LIMIT ?`, userID, fq, limit)
 	if err != nil {
 		return nil, err

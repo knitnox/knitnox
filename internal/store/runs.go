@@ -33,7 +33,17 @@ type Run struct {
 	Status       string
 	Error        string
 	Steps        int
+	Kind         string // RunChat | RunAlarm
 }
+
+// Kinds of run.
+const (
+	RunChat  = "chat"  // a turn somebody sent
+	RunAlarm = "alarm" // a wake-up started by the chat's alarm (state.go)
+)
+
+// IsAlarm reports whether the chat's alarm started this run.
+func (r *Run) IsAlarm() bool { return r.Kind == RunAlarm }
 
 type Message struct {
 	ID           int64
@@ -50,6 +60,7 @@ type Message struct {
 	RunStatus    string
 	RunError     string
 	RunDown      string // tool servers the run could not reach ("name, name")
+	RunKind      string // RunChat | RunAlarm
 	CreatedAt    string
 	Edited       bool
 	Reasoning    string // model "thinking" text, if the provider streams it
@@ -131,9 +142,9 @@ func (s *Store) ResetRun(runID int64, content *string) error {
 
 func (s *Store) NextPendingRun(threadID int64) (*Run, error) {
 	r := &Run{}
-	err := s.DB.QueryRow(`SELECT id, thread_id, COALESCE(author_user_id, 0), status, error, steps FROM runs
+	err := s.DB.QueryRow(`SELECT id, thread_id, COALESCE(author_user_id, 0), status, error, steps, kind FROM runs
 		WHERE thread_id = ? AND status = 'pending' ORDER BY id LIMIT 1`, threadID).
-		Scan(&r.ID, &r.ThreadID, &r.AuthorUserID, &r.Status, &r.Error, &r.Steps)
+		Scan(&r.ID, &r.ThreadID, &r.AuthorUserID, &r.Status, &r.Error, &r.Steps, &r.Kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -142,8 +153,8 @@ func (s *Store) NextPendingRun(threadID int64) (*Run, error) {
 
 func (s *Store) RunByID(id int64) (*Run, error) {
 	r := &Run{}
-	err := s.DB.QueryRow(`SELECT id, thread_id, COALESCE(author_user_id, 0), status, error, steps FROM runs WHERE id = ?`, id).
-		Scan(&r.ID, &r.ThreadID, &r.AuthorUserID, &r.Status, &r.Error, &r.Steps)
+	err := s.DB.QueryRow(`SELECT id, thread_id, COALESCE(author_user_id, 0), status, error, steps, kind FROM runs WHERE id = ?`, id).
+		Scan(&r.ID, &r.ThreadID, &r.AuthorUserID, &r.Status, &r.Error, &r.Steps, &r.Kind)
 	return r, notFound(err)
 }
 
@@ -168,40 +179,6 @@ func (s *Store) FinishRun(id int64, status, errMsg string, steps int) error {
 func (s *Store) SetRunToolsDown(runID int64, names []string) error {
 	_, err := s.DB.Exec(`UPDATE runs SET tools_down = ? WHERE id = ?`, clip(strings.Join(names, ", "), 500), runID)
 	return err
-}
-
-// RunOutcome is how a run ended, as far as the health of an agent goes.
-type RunOutcome struct {
-	ID         int64
-	Status     string // done | failed
-	Error      string
-	ToolsDown  string // tool servers it could not reach
-	FinishedAt string
-}
-
-// Bad reports whether the run broke or had to work without some of its tools.
-func (o *RunOutcome) Bad() bool { return o != nil && (o.Status == RunFailed || o.ToolsDown != "") }
-
-// LastRunOutcome returns the newest run of a thread that ended by itself (done
-// or failed), or nil when there is none. A run that was stopped or cut off by
-// a restart says nothing about health and is skipped. before > 0 looks only
-// at runs older than that one.
-func (s *Store) LastRunOutcome(threadID, before int64) (*RunOutcome, error) {
-	q := `SELECT id, status, error, tools_down, COALESCE(finished_at, created_at) FROM runs WHERE thread_id = ? AND status IN ('done', 'failed')`
-	args := []any{threadID}
-	if before > 0 {
-		q += ` AND id < ?`
-		args = append(args, before)
-	}
-	o := &RunOutcome{}
-	err := s.DB.QueryRow(q+` ORDER BY id DESC LIMIT 1`, args...).Scan(&o.ID, &o.Status, &o.Error, &o.ToolsDown, &o.FinishedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return o, nil
 }
 
 // DeletePendingRun removes a queued run and its user message.
@@ -287,7 +264,7 @@ func (s *Store) DeleteMessage(id int64) error {
 }
 
 const msgSelect = `SELECT m.id, m.thread_id, m.run_id, m.author_user_id, COALESCE(u.username, ''), m.role, m.content,
-	m.tool_calls, m.tool_call_id, m.tool_name, m.status, r.status, r.error, m.created_at, m.edited, m.reasoning, r.tools_down
+	m.tool_calls, m.tool_call_id, m.tool_name, m.status, r.status, r.error, m.created_at, m.edited, m.reasoning, r.tools_down, r.kind
 	FROM messages m JOIN runs r ON r.id = m.run_id LEFT JOIN users u ON u.id = m.author_user_id `
 
 func scanMessages(rows *sql.Rows) ([]Message, error) {
@@ -296,7 +273,7 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 	for rows.Next() {
 		var m Message
 		if err := rows.Scan(&m.ID, &m.ThreadID, &m.RunID, &m.AuthorUserID, &m.AuthorName, &m.Role, &m.Content,
-			&m.ToolCalls, &m.ToolCallID, &m.ToolName, &m.Status, &m.RunStatus, &m.RunError, &m.CreatedAt, &m.Edited, &m.Reasoning, &m.RunDown); err != nil {
+			&m.ToolCalls, &m.ToolCallID, &m.ToolName, &m.Status, &m.RunStatus, &m.RunError, &m.CreatedAt, &m.Edited, &m.Reasoning, &m.RunDown, &m.RunKind); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

@@ -28,12 +28,12 @@ func (a *app) login(c *http.Client, user, pass string) int {
 	return r.StatusCode
 }
 
-// Sign-up asks for the password twice and refuses when they differ.
-func TestSignupNeedsThePasswordTwice(t *testing.T) {
+// The set-up asks for the password twice and refuses when they differ.
+func TestSetupNeedsThePasswordTwice(t *testing.T) {
 	a := newApp(t)
 	c := a.anon()
 	for _, second := range []string{"", "password124"} {
-		r, _ := c.PostForm(a.srv.URL+"/register", url.Values{"username": {"alice"}, "password": {"password123"}, "password2": {second}})
+		r, _ := c.PostForm(a.srv.URL+"/setup", url.Values{"username": {"alice"}, "password": {"password123"}, "password2": {second}})
 		r.Body.Close()
 		if r.StatusCode != http.StatusBadRequest {
 			t.Fatalf("second password %q: status %d", second, r.StatusCode)
@@ -42,60 +42,131 @@ func TestSignupNeedsThePasswordTwice(t *testing.T) {
 	if n, _ := a.st.CountUsers(); n != 0 {
 		t.Fatalf("%d accounts were created", n)
 	}
-	a.register("alice") // the helper types it twice
+	a.owner() // the helper types it twice
 	if page := a.anon(); a.login(page, "alice", "password123") != http.StatusSeeOther {
 		t.Fatal("alice cannot sign in")
 	}
 }
 
+// A fresh Knitnox sends everyone to the set-up page. Once the account exists
+// the set-up is closed for good: there is one account and no way to add another.
+func TestSetupHappensOnce(t *testing.T) {
+	a := newApp(t)
+	v := a.visitor()
+	location := func(path string) string {
+		r, err := v.http.Get(a.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r.Header.Get("Location")
+	}
+	if loc := location("/login"); loc != "/setup" {
+		t.Fatalf("/login on a fresh install goes to %q, want /setup", loc)
+	}
+	if page := v.get("/setup"); !strings.Contains(page, `action="/setup"`) || !strings.Contains(page, `name="password2"`) {
+		t.Fatal("the set-up page has no form")
+	}
+
+	alice := a.owner()
+	if u, err := a.st.Owner(); err != nil || u.ID != alice.id || u.Username != "alice" {
+		t.Fatalf("owner = %+v, %v", u, err)
+	}
+	if loc := location("/setup"); loc != "/login" {
+		t.Fatalf("/setup after the set-up goes to %q, want /login", loc)
+	}
+	if page := v.get("/login"); !strings.Contains(page, `action="/login"`) || strings.Contains(page, "/setup") || strings.Contains(page, "/register") {
+		t.Fatal("the sign-in page is wrong or still offers an account")
+	}
+	for _, path := range []string{"/setup", "/register"} {
+		r, err := v.http.PostForm(a.srv.URL+path, url.Values{"username": {"mallory"}, "password": {"password123"}, "password2": {"password123"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode == http.StatusSeeOther || r.StatusCode == http.StatusOK {
+			t.Fatalf("POST %s made a second account: %d", path, r.StatusCode)
+		}
+	}
+	if _, _, err := a.st.UserAuth("mallory"); err == nil {
+		t.Fatal("mallory has an account")
+	}
+	if n, _ := a.st.CountUsers(); n != 1 {
+		t.Fatalf("%d accounts", n)
+	}
+}
+
+// Without signing in nothing of the owner's can be read or changed.
+func TestNothingWithoutSigningIn(t *testing.T) {
+	a := newApp(t)
+	llm := fakeLLM(t)
+	mid := a.addModel(llm.URL)
+	alice := a.owner()
+	_, _, h := alice.post("/t", url.Values{"content": {"my secret plan"}, "model_id": {itoa(mid)}})
+	tid := threadIDFromLocation(t, h)
+	a.waitDone(tid)
+	before, _ := a.st.AllMessages(tid)
+
+	v := a.visitor()
+	for _, path := range []string{"/", "/t/" + itoa(tid), "/t/" + itoa(tid) + "/messages", "/t/" + itoa(tid) + "/export", "/t/" + itoa(tid) + "/memory",
+		"/t/" + itoa(tid) + "/events", "/search?q=secret", "/settings", "/admin", "/admin/usage", "/admin/settings", "/feed", "/help"} {
+		r, err := v.http.Get(a.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		if r.StatusCode == http.StatusOK || strings.Contains(string(body), "secret plan") {
+			t.Errorf("GET %s without a session = %d", path, r.StatusCode)
+		}
+	}
+	v.csrf = alice.csrf // even with the owner's token, without the owner's session
+	for _, path := range []string{"/t", "/t/" + itoa(tid) + "/messages", "/t/" + itoa(tid) + "/rename", "/t/" + itoa(tid) + "/delete",
+		"/admin/settings", "/admin/budget", "/admin/providers", "/settings/mcp", "/settings/password"} {
+		if code, _, _ := v.post(path, url.Values{"content": {"x"}, "title": {"x"}, "name": {"x"}}); code != http.StatusUnauthorized {
+			t.Errorf("POST %s without a session = %d", path, code)
+		}
+	}
+	if th, err := a.st.ThreadByID(tid); err != nil || th.Title == "x" {
+		t.Fatalf("the chat was changed or deleted without a session: %+v, %v", th, err)
+	}
+	if msgs, _ := a.st.AllMessages(tid); len(msgs) != len(before) {
+		t.Fatalf("%d messages in the chat, want %d", len(msgs), len(before))
+	}
+}
+
 func TestChangeUsername(t *testing.T) {
 	a := newApp(t)
-	alice := a.register("alice") // admin
-	bob := a.register("bob")
+	alice := a.owner()
 
-	if code, body, _ := bob.hxPost("/settings/username", url.Values{"username": {"robert"}, "current": {"wrong-password"}}); code != 200 || !strings.Contains(body, "password is wrong") {
+	if code, body, _ := alice.hxPost("/settings/username", url.Values{"username": {"alicia"}, "current": {"wrong-password"}}); code != 200 || !strings.Contains(body, "password is wrong") {
 		t.Fatalf("wrong password: %d %q", code, body)
 	}
-	if code, body, _ := bob.hxPost("/settings/username", url.Values{"username": {"Alice"}, "current": {"password123"}}); code != 200 || !strings.Contains(body, "taken") {
-		t.Fatalf("taken name: %d %q", code, body)
-	}
-	if code, body, _ := bob.hxPost("/settings/username", url.Values{"username": {"x"}, "current": {"password123"}}); code != 200 || !strings.Contains(body, "3 to 32") {
+	if code, body, _ := alice.hxPost("/settings/username", url.Values{"username": {"x"}, "current": {"password123"}}); code != 200 || !strings.Contains(body, "3 to 32") {
 		t.Fatalf("bad name: %d %q", code, body)
 	}
-	if u, _ := a.st.UserByID(bob.id); u.Username != "bob" {
-		t.Fatalf("bob was renamed to %q by a refused request", u.Username)
+	if u, _ := a.st.UserByID(alice.id); u.Username != "alice" {
+		t.Fatalf("alice was renamed to %q by a refused request", u.Username)
 	}
-	bob.hxPost("/settings/username", url.Values{"username": {"robert"}, "current": {"password123"}})
-	if u, _ := a.st.UserByID(bob.id); u.Username != "robert" {
+	alice.hxPost("/settings/username", url.Values{"username": {"alicia"}, "current": {"password123"}})
+	if u, _ := a.st.UserByID(alice.id); u.Username != "alicia" {
 		t.Fatalf("username = %q", u.Username)
 	}
-	if !strings.Contains(bob.get("/settings"), "robert") {
-		t.Fatal("bob's session did not survive the rename")
+	if !strings.Contains(alice.get("/settings"), "alicia") {
+		t.Fatal("the session did not survive the rename")
 	}
-	if a.login(a.anon(), "robert", "password123") != http.StatusSeeOther {
+	if a.login(a.anon(), "alicia", "password123") != http.StatusSeeOther {
 		t.Fatal("cannot sign in with the new name")
 	}
-	if a.login(a.anon(), "bob", "password123") != http.StatusUnauthorized {
+	if a.login(a.anon(), "alice", "password123") != http.StatusUnauthorized {
 		t.Fatal("the old name still signs in")
-	}
-
-	// An admin renames someone; a normal user cannot.
-	if code, _, _ := bob.hxPost("/admin/users/"+itoa(alice.id)+"/username", url.Values{"username": {"hacked"}}); code != http.StatusForbidden {
-		t.Fatalf("a user renamed the admin: %d", code)
-	}
-	alice.hxPost("/admin/users/"+itoa(bob.id)+"/username", url.Values{"username": {"bobby"}})
-	if u, _ := a.st.UserByID(bob.id); u.Username != "bobby" {
-		t.Fatalf("after the admin's rename: %q", u.Username)
-	}
-	if code, body, _ := alice.hxPost("/admin/users/"+itoa(bob.id)+"/username", url.Values{"username": {"alice"}}); !strings.Contains(body, "taken") {
-		t.Fatalf("admin took their own name for bob: %d %q", code, body)
 	}
 }
 
 // Changing a password needs it twice and signs the other devices out.
 func TestChangePasswordSignsOtherDevicesOut(t *testing.T) {
 	a := newApp(t)
-	alice := a.register("alice")
+	alice := a.owner()
 	other := a.anon() // alice on a second device
 	a.login(other, "alice", "password123")
 	otherGet := func() int {
@@ -126,17 +197,19 @@ func TestChangePasswordSignsOtherDevicesOut(t *testing.T) {
 	}
 }
 
-// The admin's "Back up now" writes a backup that opens, keeps only the newest
-// ones, and shows its state on the settings page.
-func TestAdminBackup(t *testing.T) {
+// "Back up now" writes a backup that opens, keeps only the newest ones, and
+// shows its state on the settings page.
+func TestBackupNow(t *testing.T) {
 	a := newApp(t)
 	dir := t.TempDir()
 	a.web.backupDir, a.web.dataDir = dir, filepath.Dir(a.st.UploadDir)
-	alice := a.register("alice")
-	bob := a.register("bob")
+	alice := a.owner()
 
-	if code, _, _ := bob.hxPost("/admin/backup", url.Values{}); code != http.StatusForbidden {
-		t.Fatalf("a normal user started a backup: %d", code)
+	if code, _, _ := a.visitor().hxPost("/admin/backup", url.Values{}); code != http.StatusUnauthorized {
+		t.Fatalf("a visitor started a backup: %d", code)
+	}
+	if names, _ := store.ListBackups(dir); len(names) != 0 {
+		t.Fatalf("a visitor's request wrote a backup: %v", names)
 	}
 	old := filepath.Join(dir, "knitnox-20200101-000000")
 	os.MkdirAll(old, 0o700)

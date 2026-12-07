@@ -29,28 +29,12 @@ func templateEscape(s string) string { return template.HTMLEscapeString(s) }
 // isFetch marks requests made by app.js, which want plain-text errors.
 func isFetch(r *http.Request) bool { return r.Header.Get("X-Fetch") == "1" }
 
-// loadThread returns the thread if the current user is a member.
-func (s *Server) loadThread(w http.ResponseWriter, r *http.Request) (*store.Thread, string, bool) {
+// loadThread returns the chat in the path. Every chat belongs to the one
+// person who is signed in; the owner is checked all the same.
+func (s *Server) loadThread(w http.ResponseWriter, r *http.Request) (*store.Thread, bool) {
 	t, err := s.st.ThreadByID(pathID(r, "id"))
-	if err != nil {
+	if err != nil || t.OwnerUserID != currentUser(r).ID {
 		s.errorPage(w, r, http.StatusNotFound, "Chat not found.")
-		return nil, "", false
-	}
-	role := s.st.MemberRole(t.ID, currentUser(r).ID)
-	if role == "" {
-		s.errorPage(w, r, http.StatusNotFound, "Chat not found.")
-		return nil, "", false
-	}
-	return t, role, true
-}
-
-func (s *Server) loadOwnedThread(w http.ResponseWriter, r *http.Request) (*store.Thread, bool) {
-	t, role, ok := s.loadThread(w, r)
-	if !ok {
-		return nil, false
-	}
-	if role != "owner" {
-		s.errorPage(w, r, http.StatusForbidden, "Only the chat owner can do that.")
 		return nil, false
 	}
 	return t, true
@@ -156,18 +140,22 @@ func (s *Server) modelVision(t *store.Thread) bool {
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
-	opts, _ := s.st.ModelOptions(u.ID)
-	agents, _ := s.st.ListAgents(u.ID) // offered in the composer, to connect before the first message
+	opts, _ := s.st.ModelOptions()
 	servers, _ := s.st.ListMCPServers(u.ID)
 	hidden := false // "Getting started" was dismissed in this browser
 	if c, err := r.Cookie("kn_start"); err == nil && c.Value == "off" {
 		hidden = true
 	}
-	taken := s.takenFromGroup(r, u)          // "Take to my chat" on a message of a group
-	data := s.toolsData(u, nil, taken.Group) // the Tools menu for a chat that does not exist yet
-	data["Taken"] = taken
+	data := s.toolsData(u, nil) // the Tools menu for a chat that does not exist yet
+	threads, _ := s.st.ListThreadsForUser(u.ID)
+	data["Threads"] = threads // the sidebar's list; also: has any chat an alarm yet?
+	for _, t := range threads {
+		if t.Alarm != "" {
+			data["HasAlarm"] = true
+		}
+	}
 	for k, v := range map[string]any{
-		"ModelOptions": opts, "DefaultModel": s.defaultModel(u.ID, opts), "MaxFiles": maxAttachments, "Agents": agents,
+		"ModelOptions": opts, "DefaultModel": s.defaultModel(u.ID, opts), "MaxFiles": maxAttachments,
 		"HasTools": len(servers) > 0, "StartHidden": hidden,
 	} {
 		data[k] = v
@@ -191,7 +179,7 @@ func (s *Server) newThread(w http.ResponseWriter, r *http.Request) {
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
 	}
-	opts, _ := s.st.ModelOptions(u.ID)
+	opts, _ := s.st.ModelOptions()
 	modelID := formInt(r, "model_id", 0)
 	opt := findOption(opts, modelID)
 	if opt == nil {
@@ -209,20 +197,7 @@ func (s *Server) newThread(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	// Agents ticked on the home screen are connected before the first message
-	// runs, so that first turn can already hand them work.
-	var agentIDs []int64
-	for _, v := range r.Form["agent"] {
-		if aid, err := parseInt(v); err == nil {
-			agentIDs = append(agentIDs, aid)
-		}
-	}
-	if len(agentIDs) > 0 {
-		if err := s.st.SetThreadAgents(id, u.ID, agentIDs); err != nil {
-			s.log.Warn("could not connect agents to the new chat", "thread", id, "err", err)
-		}
-	}
-	s.newThreadTools(r, u, id) // before the first message runs, so that turn already honours the choice
+	s.newThreadTools(r, id) // before the first message runs, so that turn already honours the choice
 	content := strings.TrimSpace(r.FormValue("content"))
 	if len(content) > maxMessageLen {
 		content = content[:maxMessageLen]
@@ -238,17 +213,16 @@ func (s *Server) newThread(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) threadPage(w http.ResponseWriter, r *http.Request) {
-	t, role, ok := s.loadThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
 		return
 	}
 	u := currentUser(r)
-	data, err := s.messagesData(t, u, role, 0)
+	data, err := s.messagesData(t, u, 0)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	data["Members"], _ = s.st.ThreadMembers(t.ID)
 	data["ModelName"] = "No model selected"
 	data["Vision"] = false
 	if t.ModelID.Valid {
@@ -257,30 +231,19 @@ func (s *Server) threadPage(w http.ResponseWriter, r *http.Request) {
 			data["Vision"] = m.Vision
 		}
 	}
-	data["Pinned"], data["Archived"] = s.st.ThreadFlags(t.ID, u.ID)
-	if role == "owner" { // the Tools menu next to Attach
-		for k, v := range s.toolsData(u, t, 0) {
-			if k != "Thread" && k != "Group" {
-				data[k] = v
-			}
+	data["Pinned"], data["Archived"] = s.st.ThreadFlags(t.ID)
+	for k, v := range s.toolsData(u, t) { // the Tools menu next to Attach
+		if k != "Thread" {
+			data[k] = v
 		}
 	}
 	data["MaxFiles"] = maxAttachments
-	if a, _ := s.st.AgentByThread(t.ID); a != nil { // an agent's page: same chat view, agent panel
-		data["Agent"] = a
-		data["OpenTasks"] = s.st.OpenTaskCount(a.ID)
-		// A scheduled agent that used up today's runs stays quiet until midnight UTC: say so.
-		data["AgentLimit"] = a.Enabled && a.Scheduled() && s.st.RunsToday(a.ThreadID) >= a.DailyRuns
-	} else if t.IsGroup() {
-		// What the group has, for everyone in it to see: its memory and how many tool servers.
-		data["GroupMemoryOn"] = !s.st.ThreadToolsOff(t.ID)[store.ToolMemory]
-		servers, _ := s.st.ThreadMCPServers(t)
-		data["GroupServers"] = len(servers)
-	} else if role == "owner" { // a personal chat: the Agents menu, and whether a read-only link exists
-		data["Agents"], data["ConnectedCount"] = s.agentOptions(t)
-		if _, err := s.st.ShareOf(t.ID); err == nil {
-			data["Shared"] = true
-		}
+	// What the chat keeps, shown at the top: how many tasks are open, whether
+	// an alarm is set and whether a read-only link exists.
+	data["OpenTasks"], _ = s.st.TaskCounts(t.ID)
+	data["Alarm"] = s.alarmView(t, u)
+	if _, err := s.st.ShareOf(t.ID); err == nil {
+		data["Shared"] = true
 	}
 	s.render(w, r, "chat", data)
 }
@@ -289,7 +252,7 @@ func (s *Server) threadPage(w http.ResponseWriter, r *http.Request) {
 //   - ?from=RUN     everything from that run on (refresh of a page that loaded history)
 //   - ?before=RUN   the page of messages before that run ("load earlier")
 func (s *Server) threadMessages(w http.ResponseWriter, r *http.Request) {
-	t, role, ok := s.loadThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
 		return
 	}
@@ -300,12 +263,12 @@ func (s *Server) threadMessages(w http.ResponseWriter, r *http.Request) {
 			s.serverError(w, r, err)
 			return
 		}
-		data := s.viewMessages(t, currentUser(r), role, msgs, false)
+		data := s.viewMessages(t, currentUser(r), msgs, false)
 		s.renderPartial(w, r, "chat", "older", data)
 		return
 	}
 	from, _ := parseInt(q.Get("from"))
-	data, err := s.messagesData(t, currentUser(r), role, from)
+	data, err := s.messagesData(t, currentUser(r), from)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -316,29 +279,28 @@ func (s *Server) threadMessages(w http.ResponseWriter, r *http.Request) {
 // msgView adds presentation fields to a message.
 type msgView struct {
 	store.Message
-	Mine       bool
+	Alarm      bool // the prompt of the chat's alarm: the alarm rang and the AI worked by itself
 	Queued     bool
 	CanCancel  bool
-	CanEdit    bool // user's own queued or latest message
-	CanRegen   bool // final answer of the latest finished turn, asked by me
-	CanRetry   bool // latest turn failed / stopped, asked by me
+	CanEdit    bool // a queued or the latest message
+	CanRegen   bool // final answer of the latest finished turn
+	CanRetry   bool // latest turn failed / stopped
 	Failed     bool
 	Summarised bool // folded into the memory summary
 	Calls      []callView
 	Images     []store.Attachment
 	Files      []store.Attachment
 	Audio      *store.Attachment // the answer read aloud, once someone asked for it
-	CanSpeak   bool              // the viewer has a voice model: offer "Read aloud"
+	CanSpeak   bool              // there is a voice model: offer "Read aloud"
 	Approvals  []approvalView
 	Footer     string // run outcome shown under the run's last message
 	Down       string // tool servers the run could not reach, said in a sentence
-	CanTake    bool   // a finished message of a group: "Take to my chat"
-	When       string // an answer's date and time in the viewer's time zone, "14 Nov, 15:04"; never "5 min ago", so the row's HTML stays the same
+	When       string // an answer's (or a wake-up's) date and time in the owner's time zone, "14 Nov, 15:04"; never "5 min ago", so the row's HTML stays the same
 	WhenFull   string // the same, in full, for the tooltip
 
-	// When the viewer does not want tool details (Settings → Appearance):
+	// When tool details are switched off (Settings → Appearance):
 	HideBody   bool       // this message is only a tool call or a tool result: draw nothing for it
-	NoThinking bool       // the viewer does not want the "Thinking" block
+	NoThinking bool       // the "Thinking" block is switched off
 	ToolSteps  []toolStep // on a run's last message: every tool the run used, for the one line "Used 2 tools"
 	ToolFailed int        // how many of them did not work
 	Working    string     // the run is waiting for this tool right now ("" = it is not)
@@ -385,26 +347,17 @@ type callView struct{ Name, Args string }
 
 type approvalView struct {
 	store.ToolApproval
-	CanDecide bool
-	CanAlways bool // may switch the server to automatic
-	Waiting   string
 }
 
 // viewMessages builds the view models for a slice of messages. latestRun
 // controls edit/regenerate affordances (only meaningful for the newest page).
-func (s *Server) viewMessages(t *store.Thread, u *store.User, role string, msgs []store.Message, newest bool) map[string]any {
-	var userMsgIDs []int64 // every message that can carry files: uploads on a person's, made pictures and recordings on the AI's
-	runAuthor := map[int64]int64{}
+func (s *Server) viewMessages(t *store.Thread, u *store.User, msgs []store.Message, newest bool) map[string]any {
+	var userMsgIDs []int64 // every message that can carry files: uploads on the owner's, made pictures and recordings on the AI's
 	var latest int64
 	_, canSpeak := s.eng.CanMakeInChat(u.ID)
 	for _, m := range msgs {
 		if m.Role != "tool" {
 			userMsgIDs = append(userMsgIDs, m.ID)
-		}
-		if m.Role == "user" {
-			if m.AuthorUserID.Valid {
-				runAuthor[m.RunID] = m.AuthorUserID.Int64
-			}
 		}
 		latest = max(latest, m.RunID)
 	}
@@ -413,19 +366,14 @@ func (s *Server) viewMessages(t *store.Thread, u *store.User, role string, msgs 
 	} else {
 		latest = -1
 	}
-	// What this viewer wants to see of the AI's work. An agent's page is its
-	// log, so it always shows everything.
+	// What the owner wants to see of the AI's work.
 	showTools, showThinking := u.ShowTools, u.ShowThinking
-	if a, _ := s.st.AgentByThread(t.ID); a != nil {
-		showTools, showThinking = true, true
-	}
 	var steps map[int64][]toolStep
 	if !showTools {
 		steps = toolSteps(msgs)
 	}
 	atts, _ := s.st.AttachmentsByMessage(userMsgIDs)
 	pending, _ := s.st.PendingApprovals(t.ID)
-	canWrite := role == "owner" || role == "member"
 	finished := func(status string) bool {
 		return status == store.RunDone || status == store.RunFailed || status == store.RunCancelled || status == store.RunInterrupted
 	}
@@ -434,7 +382,8 @@ func (s *Server) viewMessages(t *store.Thread, u *store.User, role string, msgs 
 	views := make([]msgView, len(msgs))
 	for i, m := range msgs {
 		v := msgView{Message: m}
-		if at, err := time.Parse("2006-01-02 15:04:05", m.CreatedAt); err == nil && m.Role == "assistant" {
+		v.Alarm = m.Role == "user" && m.RunKind == store.RunAlarm
+		if at, err := time.Parse("2006-01-02 15:04:05", m.CreatedAt); err == nil && (m.Role == "assistant" || v.Alarm) {
 			at = at.In(loc)
 			v.When, v.WhenFull = at.Format("2 Jan, 15:04"), at.Format("Monday 2 January 2006, 15:04")
 		}
@@ -449,16 +398,13 @@ func (s *Server) viewMessages(t *store.Thread, u *store.User, role string, msgs 
 			}
 		}
 		v.CanSpeak = canSpeak && m.Role == "assistant" && m.Status == store.MsgDone
-		v.CanTake = t.IsGroup() && m.Role != "tool" && m.Status == store.MsgDone && !v.Queued && strings.TrimSpace(m.Content) != ""
-		v.Mine = m.AuthorUserID.Valid && m.AuthorUserID.Int64 == u.ID
 		v.Queued = m.RunStatus == store.RunPending
-		v.CanCancel = v.Queued && (v.Mine || role == "owner")
+		v.CanCancel = v.Queued
 		v.Summarised = m.RunID <= t.CompactedUntilRun
-		myRun := runAuthor[m.RunID] == u.ID && canWrite
 		isLatest := m.RunID == latest
 		lastOfRun := i == len(msgs)-1 || msgs[i+1].RunID != m.RunID
 
-		if m.Role == "user" && v.Mine && canWrite {
+		if m.Role == "user" && !v.Alarm { // an alarm's prompt is changed in the panel
 			v.CanEdit = v.Queued || isLatest
 		}
 		if m.ToolCalls != "" {
@@ -471,16 +417,10 @@ func (s *Server) viewMessages(t *store.Thread, u *store.User, role string, msgs 
 			}
 		}
 		for _, a := range pending[m.ID] {
-			av := approvalView{ToolApproval: a}
-			av.CanDecide = canWrite && (runAuthor[a.RunID] == u.ID || u.ID == t.OwnerUserID)
-			av.CanAlways = av.CanDecide && u.ID == t.OwnerUserID
-			if !av.CanDecide {
-				av.Waiting = "Waiting for the chat owner or the person who asked to approve this."
-			}
-			v.Approvals = append(v.Approvals, av)
+			v.Approvals = append(v.Approvals, approvalView{ToolApproval: a})
 		}
 		if lastOfRun {
-			if m.Role == "assistant" && m.RunStatus == store.RunDone && isLatest && myRun {
+			if m.Role == "assistant" && m.RunStatus == store.RunDone && isLatest {
 				v.CanRegen = true
 			}
 			if m.RunDown != "" {
@@ -494,7 +434,7 @@ func (s *Server) viewMessages(t *store.Thread, u *store.User, role string, msgs 
 			case store.RunInterrupted:
 				v.Footer = "Interrupted: " + m.RunError
 			}
-			v.CanRetry = v.Footer != "" && isLatest && myRun && finished(m.RunStatus)
+			v.CanRetry = v.Footer != "" && isLatest && finished(m.RunStatus)
 		}
 		v.NoThinking = !showThinking
 		if !showTools {
@@ -530,8 +470,6 @@ func (s *Server) viewMessages(t *store.Thread, u *store.User, role string, msgs 
 	}
 	return map[string]any{
 		"Thread":    t,
-		"Role":      role,
-		"CanWrite":  canWrite,
 		"Messages":  views,
 		"OldestRun": oldest,
 		"HasOlder":  oldest > 0 && s.st.HasMessagesBefore(t.ID, oldest),
@@ -541,7 +479,7 @@ func (s *Server) viewMessages(t *store.Thread, u *store.User, role string, msgs 
 }
 
 // messagesData is the newest page (or, with from > 0, everything from that run).
-func (s *Server) messagesData(t *store.Thread, u *store.User, role string, from int64) (map[string]any, error) {
+func (s *Server) messagesData(t *store.Thread, u *store.User, from int64) (map[string]any, error) {
 	var msgs []store.Message
 	var err error
 	if from > 0 {
@@ -552,24 +490,15 @@ func (s *Server) messagesData(t *store.Thread, u *store.User, role string, from 
 	if err != nil {
 		return nil, err
 	}
-	data := s.viewMessages(t, u, role, msgs, true)
+	data := s.viewMessages(t, u, msgs, true)
 	used, window := s.eng.ContextEstimate(t)
 	pct := 0
 	if window > 0 {
 		pct = min(100, used*100/window)
 	}
-	// An agent whose last run went wrong says so at the top of its page until a run works again.
-	if a, _ := s.st.AgentByThread(t.ID); a != nil && role == "owner" && !s.st.ThreadBusy(t.ID) {
-		if last, _ := s.st.LastRunOutcome(t.ID, 0); last.Bad() {
-			data["AgentAlert"] = map[string]any{"AgentID": a.ID, "Failed": last.Status == store.RunFailed,
-				"Text": strings.TrimPrefix(engine.AgentProblemText(last), "The last run could not finish: "), "When": last.FinishedAt}
-		}
-	}
 	data["Pending"] = s.st.PendingCount(t.ID)
 	data["Running"] = s.eng.ActiveRunID(t.ID) != 0
 	data["Waiting"] = s.eng.Waiting(t.ID)
-	data["Group"] = t.IsGroup()
-	data["GroupNotice"] = t.IsGroup() && t.GroupNotice && role == "owner"
 	data["ContextPct"] = pct
 	data["ContextUsed"] = used
 	data["ContextWindow"] = window
@@ -579,7 +508,7 @@ func (s *Server) messagesData(t *store.Thread, u *store.User, role string, from 
 // threadEvents is the SSE stream for a thread. Browsers connect here to watch
 // progress; disconnecting never affects the run.
 func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
-	t, _, ok := s.loadThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
 		return
 	}
@@ -619,9 +548,6 @@ func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, "data: %s\n\n", b)
 			flusher.Flush()
 		case <-ping.C:
-			if s.st.MemberRole(t.ID, userID) == "" { // removed from the chat
-				return
-			}
 			fmt.Fprint(w, "event: ping\ndata:\n\n") // a named event, so the page hears it and knows the connection is alive
 			flusher.Flush()
 		}
@@ -629,12 +555,8 @@ func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
-	t, role, ok := s.loadThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
-		return
-	}
-	if role == "viewer" {
-		http.Error(w, "Viewers cannot send messages.", http.StatusForbidden)
 		return
 	}
 	if err := parseMessageForm(r); err != nil {
@@ -674,7 +596,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 // editRun edits the user's queued/latest message, or regenerates its answer
 // (regenerate=1). The old answer is replaced.
 func (s *Server) editRun(w http.ResponseWriter, r *http.Request) {
-	t, role, ok := s.loadThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
 		return
 	}
@@ -683,12 +605,12 @@ func (s *Server) editRun(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Message not found.", http.StatusNotFound)
 		return
 	}
-	if role == "viewer" || run.AuthorUserID != currentUser(r).ID {
-		http.Error(w, "You can only edit your own messages.", http.StatusForbidden)
-		return
-	}
 	var content *string
 	if r.FormValue("regenerate") != "1" {
+		if run.IsAlarm() { // the text is the alarm's prompt, not something typed here
+			http.Error(w, "This message is the prompt of the chat's alarm. Change it in the chat's panel, under Alarm.", http.StatusBadRequest)
+			return
+		}
 		c := strings.TrimSpace(r.FormValue("content"))
 		if c == "" {
 			msgs, _ := s.st.RunMessages(run.ID)
@@ -710,7 +632,7 @@ func (s *Server) editRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.eng.Edit(t.ID, run.ID, content); err != nil {
 		if errors.Is(err, engine.ErrNotLatest) {
-			http.Error(w, "Only your latest message can be edited. Someone has replied since.", http.StatusConflict)
+			http.Error(w, "Only your latest message can be edited.", http.StatusConflict)
 			return
 		}
 		s.serverError(w, r, err)
@@ -720,9 +642,9 @@ func (s *Server) editRun(w http.ResponseWriter, r *http.Request) {
 }
 
 // decideApproval answers a pending tool call: allow | deny | always
-// (always = allow and switch the server to automatic; owner only).
+// (always = allow and switch the server to automatic).
 func (s *Server) decideApproval(w http.ResponseWriter, r *http.Request) {
-	t, role, ok := s.loadThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
 		return
 	}
@@ -732,17 +654,8 @@ func (s *Server) decideApproval(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Approval not found.", http.StatusNotFound)
 		return
 	}
-	run, err := s.st.RunByID(a.RunID)
-	if err != nil || role == "viewer" || (run.AuthorUserID != u.ID && t.OwnerUserID != u.ID) {
-		http.Error(w, "Only the chat owner or the person who asked can decide this.", http.StatusForbidden)
-		return
-	}
 	decision := r.FormValue("decision")
 	if decision == "always" {
-		if u.ID != t.OwnerUserID {
-			http.Error(w, "Only the owner of the tool server can change its mode.", http.StatusForbidden)
-			return
-		}
 		if err := s.st.SetMCPApproval(u.ID, a.ServerID, store.ApprovalAuto); err != nil {
 			s.serverError(w, r, err)
 			return
@@ -760,10 +673,15 @@ func (s *Server) decideApproval(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// serveFile streams an attachment to members of its chat (see sendAttachment).
+// serveFile streams an attachment of one of the owner's chats (see sendAttachment).
 func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 	a, err := s.st.AttachmentByID(pathID(r, "aid"))
-	if err != nil || s.st.MemberRole(a.ThreadID, currentUser(r).ID) == "" {
+	if err == nil {
+		if t, terr := s.st.ThreadByID(a.ThreadID); terr != nil || t.OwnerUserID != currentUser(r).ID {
+			err = store.ErrNotFound
+		}
+	}
+	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -771,10 +689,9 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 }
 
 // speakMessage answers with the address of an AI answer read aloud. The
-// recording is made the first time someone asks, with that person's voice
-// model, and kept on the message for everyone in the chat.
+// recording is made the first time it is asked for and kept on the message.
 func (s *Server) speakMessage(w http.ResponseWriter, r *http.Request) {
-	t, _, ok := s.loadThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
 		return
 	}
@@ -814,12 +731,8 @@ func safeFileName(n string) string {
 }
 
 func (s *Server) stopRun(w http.ResponseWriter, r *http.Request) {
-	t, role, ok := s.loadThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
-		return
-	}
-	if role == "viewer" {
-		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	s.eng.Stop(t.ID)
@@ -827,17 +740,13 @@ func (s *Server) stopRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) cancelQueued(w http.ResponseWriter, r *http.Request) {
-	t, role, ok := s.loadThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
 		return
 	}
 	run, err := s.st.RunByID(pathID(r, "rid"))
 	if err != nil || run.ThreadID != t.ID {
 		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	if run.AuthorUserID != currentUser(r).ID && role != "owner" {
-		http.Error(w, "You can only cancel your own messages.", http.StatusForbidden)
 		return
 	}
 	if err := s.eng.CancelQueued(t.ID, run.ID); err != nil {
@@ -847,9 +756,9 @@ func (s *Server) cancelQueued(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// renameThread lets the owner rename a chat from the sidebar / top bar.
+// renameThread renames a chat from the sidebar / top bar.
 func (s *Server) renameThread(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.loadOwnedThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
 		return
 	}
@@ -873,14 +782,14 @@ func (s *Server) renameThread(w http.ResponseWriter, r *http.Request) {
 	back(w, r, fmt.Sprintf("/t/%d", t.ID))
 }
 
-// threadFlag pins/unpins or archives/unarchives a chat for the current user.
+// threadFlag pins/unpins or archives/unarchives a chat.
 func (s *Server) threadFlag(w http.ResponseWriter, r *http.Request) {
-	t, _, ok := s.loadThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
 		return
 	}
 	flag := r.FormValue("flag")
-	if err := s.st.SetThreadFlag(t.ID, currentUser(r).ID, flag, r.FormValue("on") == "1"); err != nil {
+	if err := s.st.SetThreadFlag(t.ID, flag, r.FormValue("on") == "1"); err != nil {
 		http.Error(w, "Unknown flag.", http.StatusBadRequest)
 		return
 	}
@@ -893,7 +802,7 @@ func (s *Server) threadFlag(w http.ResponseWriter, r *http.Request) {
 
 // exportThread downloads the whole chat as Markdown or JSON.
 func (s *Server) exportThread(w http.ResponseWriter, r *http.Request) {
-	t, _, ok := s.loadThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
 		return
 	}
@@ -908,7 +817,6 @@ func (s *Server) exportThread(w http.ResponseWriter, r *http.Request) {
 			ID        int64  `json:"id"`
 			Run       int64  `json:"run"`
 			Role      string `json:"role"`
-			Author    string `json:"author,omitempty"`
 			Content   string `json:"content"`
 			Reasoning string `json:"reasoning,omitempty"`
 			ToolCalls string `json:"tool_calls,omitempty"`
@@ -917,24 +825,42 @@ func (s *Server) exportThread(w http.ResponseWriter, r *http.Request) {
 		}
 		list := make([]out, 0, len(msgs))
 		for _, m := range msgs {
-			list = append(list, out{m.ID, m.RunID, m.Role, m.AuthorName, m.Content, m.Reasoning, m.ToolCalls, m.ToolName, m.CreatedAt})
+			list = append(list, out{m.ID, m.RunID, m.Role, m.Content, m.Reasoning, m.ToolCalls, m.ToolName, m.CreatedAt})
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name+".json"))
-		json.NewEncoder(w).Encode(map[string]any{"title": t.Title, "created_at": t.CreatedAt, "summary": t.Summary, "messages": list})
+		doc := map[string]any{"title": t.Title, "created_at": t.CreatedAt, "summary": t.Summary, "messages": list}
+		for k, v := range s.exportState(t) { // what the chat keeps beside its messages
+			doc[k] = v
+		}
+		json.NewEncoder(w).Encode(doc)
 		return
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\nExported from Knitnox on %s.\n\n", t.Title, time.Now().UTC().Format("2006-01-02 15:04 UTC"))
+	if note := strings.TrimSpace(t.Note); note != "" {
+		fmt.Fprintf(&b, "> **Note of this chat**\n>\n> %s\n\n", strings.ReplaceAll(note, "\n", "\n> "))
+	}
+	if tasks, _ := s.st.ListTasks(t.ID, true, 200); len(tasks) > 0 {
+		b.WriteString("**Open tasks**\n\n")
+		for _, k := range tasks {
+			fmt.Fprintf(&b, "- [ ] %s", k.Title)
+			if k.Due != "" {
+				b.WriteString(" (due " + k.Due + ")")
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString("\n")
+	}
 	if t.Summary != "" {
 		fmt.Fprintf(&b, "> **Summary of earlier messages**\n>\n> %s\n\n", strings.ReplaceAll(t.Summary, "\n", "\n> "))
 	}
 	for _, m := range msgs {
 		switch m.Role {
 		case "user":
-			who := m.AuthorName
-			if who == "" {
-				who = "User"
+			who := "User"
+			if m.RunKind == store.RunAlarm {
+				who = "Alarm"
 			}
 			fmt.Fprintf(&b, "### %s · %s\n\n%s\n\n", who, m.CreatedAt, m.Content)
 		case "assistant":
@@ -951,7 +877,7 @@ func (s *Server) exportThread(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, b.String())
 }
 
-// searchPage runs a full-text search across the user's chats.
+// searchPage runs a full-text search across the chats.
 func (s *Server) searchPage(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if r := []rune(q); len(r) > 200 {
@@ -979,7 +905,7 @@ func (s *Server) searchPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "search", map[string]any{"Query": q, "Hits": views})
 }
 
-// ---- thread panel: members, invites, settings ----
+// ---- the chat's panel: note, tasks, alarm, settings ----
 
 func baseURL(r *http.Request) string {
 	scheme := "http"
@@ -989,7 +915,7 @@ func baseURL(r *http.Request) string {
 	return scheme + "://" + r.Host
 }
 
-// shareView is the read-only link of a personal chat, as the panel shows it.
+// shareView is the read-only link of a chat, as the panel shows it.
 type shareView struct {
 	URL       string
 	UpdatedAt string
@@ -997,33 +923,24 @@ type shareView struct {
 	Behind    bool // the chat has newer messages than the link shows
 }
 
-func (s *Server) panelData(r *http.Request, t *store.Thread, role string) (map[string]any, error) {
-	members, err := s.st.ThreadMembers(t.ID)
-	if err != nil {
-		return nil, err
-	}
-	data := map[string]any{"Thread": t, "Role": role, "Members": members, "BaseURL": baseURL(r), "Group": t.IsGroup()}
-	if role != "owner" {
-		return data, nil
-	}
-	data["ModelOptions"], _ = s.st.ModelOptions(t.OwnerUserID)
-	if t.IsGroup() {
-		data["Invites"], _ = s.st.ListInvites(t.ID)
-		data["Servers"], _ = s.st.ListGroupServers(t.ID) // the group's own tool servers
-		return data, nil
-	}
-	// A personal chat: its read-only link, and the owner's agents it can manage.
+func (s *Server) panelData(r *http.Request, t *store.Thread) (map[string]any, error) {
+	data := map[string]any{"Thread": t, "BaseURL": baseURL(r)}
+	u := currentUser(r)
+	s.stateData(data, t, u) // the chat's note, tasks and memory
+	data["ModelOptions"], _ = s.st.ModelOptions()
+	data["Servers"], _ = s.st.ListThreadServers(t.ID) // the chat's own tool servers
+	// Its alarm and its read-only link.
+	data["Alarm"] = s.alarmView(t, u)
 	data["ShareOff"] = !s.shareLinksOn()
 	if sh, err := s.st.ShareOf(t.ID); err == nil {
 		data["Share"] = shareView{URL: baseURL(r) + "/s/" + sh.Token, UpdatedAt: sh.UpdatedAt, ShowTools: sh.ShowTools,
 			Behind: s.st.LastRunID(t.ID) > sh.UntilRun}
 	}
-	data["Agents"], _ = s.agentOptions(t)
 	return data, nil
 }
 
-func (s *Server) renderPanel(w http.ResponseWriter, r *http.Request, t *store.Thread, role string) {
-	data, err := s.panelData(r, t, role)
+func (s *Server) renderPanel(w http.ResponseWriter, r *http.Request, t *store.Thread) {
+	data, err := s.panelData(r, t)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -1032,15 +949,15 @@ func (s *Server) renderPanel(w http.ResponseWriter, r *http.Request, t *store.Th
 }
 
 func (s *Server) threadPanel(w http.ResponseWriter, r *http.Request) {
-	t, role, ok := s.loadThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
 		return
 	}
-	s.renderPanel(w, r, t, role)
+	s.renderPanel(w, r, t)
 }
 
 func (s *Server) threadSettings(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.loadOwnedThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
 		return
 	}
@@ -1052,30 +969,17 @@ func (s *Server) threadSettings(w http.ResponseWriter, r *http.Request) {
 		title = string(r[:80])
 	}
 	modelID := formInt(r, "model_id", 0)
-	opts, _ := s.st.ModelOptions(t.OwnerUserID)
+	opts, _ := s.st.ModelOptions()
 	if findOption(opts, modelID) == nil {
 		modelID = t.ModelID.Int64
 	}
 	instr := strings.TrimSpace(r.FormValue("instructions"))
-	if r := []rune(instr); len(r) > 4000 {
-		instr = string(r[:4000])
+	if r := []rune(instr); len(r) > instructionsMax {
+		instr = string(r[:instructionsMax])
 	}
 	if err := s.st.UpdateThreadSettings(t.ID, title, modelID, instr); err != nil {
 		s.serverError(w, r, err)
 		return
-	}
-	if !t.IsGroup() { // a group never manages anybody's personal agents
-		r.ParseForm()
-		var agentIDs []int64
-		for _, v := range r.Form["agent"] {
-			if id, err := parseInt(v); err == nil {
-				agentIDs = append(agentIDs, id)
-			}
-		}
-		if err := s.st.SetThreadAgents(t.ID, t.OwnerUserID, agentIDs); err != nil {
-			s.serverError(w, r, err)
-			return
-		}
 	}
 	if isHX(r) {
 		w.Header().Set("HX-Refresh", "true")
@@ -1085,7 +989,7 @@ func (s *Server) threadSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteThread(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.loadOwnedThread(w, r)
+	t, ok := s.loadThread(w, r)
 	if !ok {
 		return
 	}
@@ -1102,94 +1006,4 @@ func (s *Server) deleteThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
-}
-
-func (s *Server) leaveThread(w http.ResponseWriter, r *http.Request) {
-	t, role, ok := s.loadThread(w, r)
-	if !ok {
-		return
-	}
-	if role == "owner" {
-		s.errorPage(w, r, http.StatusBadRequest, "The admin cannot leave; delete the group instead.")
-		return
-	}
-	if err := s.st.RemoveMember(t.ID, currentUser(r).ID); err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	if isHX(r) {
-		w.Header().Set("HX-Redirect", "/")
-		return
-	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
-}
-
-func (s *Server) createInvite(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.loadOwnedThread(w, r)
-	if !ok {
-		return
-	}
-	if !t.IsGroup() {
-		s.errorPage(w, r, http.StatusBadRequest, "A personal chat cannot be joined. Share a read-only link to it, or start a group.")
-		return
-	}
-	role := r.FormValue("role")
-	if role != "viewer" {
-		role = "member"
-	}
-	days := min(max(formInt(r, "days", 7), 1), 90)
-	uses := int(min(max(formInt(r, "uses", 5), 1), 100))
-	if _, err := s.st.CreateInvite(t.ID, currentUser(r).ID, role, time.Duration(days)*24*time.Hour, uses); err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	s.renderPanel(w, r, t, "owner")
-}
-
-func (s *Server) revokeInvite(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.loadOwnedThread(w, r)
-	if !ok {
-		return
-	}
-	if err := s.st.RevokeInvite(t.ID, r.PathValue("tok")); err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	s.renderPanel(w, r, t, "owner")
-}
-
-func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.loadOwnedThread(w, r)
-	if !ok {
-		return
-	}
-	if err := s.st.RemoveMember(t.ID, pathID(r, "uid")); err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	s.hub.Publish(t.ID, engine.EvMessages, nil)
-	s.renderPanel(w, r, t, "owner")
-}
-
-func (s *Server) invitePage(w http.ResponseWriter, r *http.Request) {
-	inv, err := s.st.InviteByToken(r.PathValue("tok"))
-	if err != nil {
-		s.errorPage(w, r, http.StatusNotFound, "This invite link is invalid, expired or used up.")
-		return
-	}
-	if s.st.MemberRole(inv.ThreadID, currentUser(r).ID) != "" {
-		http.Redirect(w, r, fmt.Sprintf("/t/%d", inv.ThreadID), http.StatusSeeOther)
-		return
-	}
-	s.render(w, r, "invite", map[string]any{"Invite": inv})
-}
-
-func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
-	threadID, err := s.st.AcceptInvite(r.PathValue("tok"), currentUser(r).ID)
-	if err != nil {
-		s.errorPage(w, r, http.StatusBadRequest, err.Error())
-		return
-	}
-	s.hub.Publish(threadID, engine.EvMessages, nil)
-	http.Redirect(w, r, fmt.Sprintf("/t/%d", threadID), http.StatusSeeOther)
 }

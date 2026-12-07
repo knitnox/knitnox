@@ -69,16 +69,6 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) requireAdmin(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !currentUser(r).IsAdmin() {
-			s.errorPage(w, r, http.StatusForbidden, "Admins only.")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 func (s *Server) toLogin(w http.ResponseWriter, r *http.Request) {
 	if isHX(r) {
 		w.Header().Set("HX-Redirect", "/login")
@@ -114,23 +104,19 @@ func safeNext(n string) string {
 // ---- pages ----
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
-	n, _ := s.st.CountUsers()
-	if n == 0 {
-		http.Redirect(w, r, "/register", http.StatusSeeOther)
+	if n, _ := s.st.CountUsers(); n == 0 { // a new Knitnox: its account is made first
+		http.Redirect(w, r, "/setup", http.StatusSeeOther)
 		return
 	}
-	st, _ := s.st.LoadSettings()
-	s.render(w, r, "auth", map[string]any{"Mode": "login", "Next": r.URL.Query().Get("next"), "AllowSignup": st.AllowSignup})
+	s.render(w, r, "auth", map[string]any{"Mode": "login", "Next": r.URL.Query().Get("next")})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(r.FormValue("username"))
 	keys := loginKeys(clientIP(r), username)
-	st, _ := s.st.LoadSettings()
 	fail := func(code int, msg string) {
 		w.WriteHeader(code)
-		s.render(w, r, "auth", map[string]any{"Mode": "login", "Error": msg, "Username": username,
-			"Next": r.FormValue("next"), "AllowSignup": st.AllowSignup})
+		s.render(w, r, "auth", map[string]any{"Mode": "login", "Error": msg, "Username": username, "Next": r.FormValue("next")})
 	}
 	if locked, left := s.logins.blocked(keys...); locked {
 		fail(http.StatusTooManyRequests, fmt.Sprintf("Too many failed attempts. Try again in %d minutes.", int(left.Minutes())+1))
@@ -141,10 +127,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		hash = dummyHash // spend the same time as for a real account, so a name cannot be tested by the clock
 	}
 	right := bcrypt.CompareHashAndPassword([]byte(hash), []byte(r.FormValue("password"))) == nil && err == nil
-	if right && u.Disabled { // said only to someone who knows the password
-		fail(http.StatusUnauthorized, "This account is disabled. Ask an administrator.")
-		return
-	}
 	if right {
 		s.logins.reset(keys[0], keys[2]) // this person's own counters; the address keeps its count
 		if err := s.setSession(w, u.ID); err != nil {
@@ -176,14 +158,14 @@ func (s *Server) logoutEverywhere(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
-func (s *Server) registerPage(w http.ResponseWriter, r *http.Request) {
-	n, _ := s.st.CountUsers()
-	st, _ := s.st.LoadSettings()
-	if n > 0 && !st.AllowSignup {
-		s.render(w, r, "auth", map[string]any{"Mode": "login", "Error": "Sign-up is closed. Ask an admin for an account."})
+// setupPage is the first page of a new Knitnox: it makes the one account.
+// Once that account exists there is no way to make another.
+func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
+	if n, _ := s.st.CountUsers(); n > 0 {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	s.render(w, r, "auth", map[string]any{"Mode": "register", "First": n == 0, "Next": r.URL.Query().Get("next")})
+	s.render(w, r, "auth", map[string]any{"Mode": "setup"})
 }
 
 var usernameRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]{3,32}$`)
@@ -211,18 +193,16 @@ func passwordProblem(err error) string {
 	return "That password could not be used: " + err.Error()
 }
 
-func (s *Server) register(w http.ResponseWriter, r *http.Request) {
-	n, _ := s.st.CountUsers()
-	st, _ := s.st.LoadSettings()
-	if n > 0 && !st.AllowSignup {
-		s.errorPage(w, r, http.StatusForbidden, "Sign-up is closed.")
+func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
+	if n, _ := s.st.CountUsers(); n > 0 {
+		s.errorPage(w, r, http.StatusForbidden, "This Knitnox already has its account. Sign in with it.")
 		return
 	}
 	username := strings.TrimSpace(r.FormValue("username"))
 	password := r.FormValue("password")
 	fail := func(msg string) {
 		w.WriteHeader(http.StatusBadRequest)
-		s.render(w, r, "auth", map[string]any{"Mode": "register", "First": n == 0, "Error": msg, "Username": username, "Next": r.FormValue("next")})
+		s.render(w, r, "auth", map[string]any{"Mode": "setup", "Error": msg, "Username": username})
 	}
 	if err := validateCredentials(username, password); err != nil {
 		fail(err.Error())
@@ -237,29 +217,20 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		fail(passwordProblem(err))
 		return
 	}
-	// Sign-ups are counted per address, so an open sign-up page cannot be used
-	// to fill the server with accounts.
-	signupKey := "signup:" + clientIP(r)
-	if locked, left := s.logins.blocked(signupKey); locked {
-		fail(fmt.Sprintf("Too many accounts were made from your network. Try again in %d minutes.", int(left.Minutes())+1))
+	id, err := s.st.CreateOwner(username, hash)
+	if errors.Is(err, store.ErrOwnerExists) { // someone else finished the set-up a moment ago
+		s.errorPage(w, r, http.StatusForbidden, "This Knitnox already has its account. Sign in with it.")
 		return
 	}
-	id, role, err := s.st.CreateSignupUser(username, hash) // the first account administers the instance
 	if err != nil {
-		fail("That username is taken.")
+		s.serverError(w, r, err)
 		return
-	}
-	s.logins.fail(signupKey)
-	if role != "admin" && st.SignupTokenLimit > 0 { // the allowance the admin chose for people who sign up
-		if err := s.st.SetQuota(id, store.Quota{Period: st.SignupPeriod, TokenLimit: st.SignupTokenLimit}); err != nil {
-			s.log.Error("could not set the sign-up allowance", "user", id, "err", err)
-		}
 	}
 	if err := s.setSession(w, id); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, safeNext(r.FormValue("next")), http.StatusSeeOther)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -310,17 +281,14 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 
 // usernameProblem turns a rename error into words for the person typing ("" = not one of ours).
 func usernameProblem(err error) string {
-	switch {
-	case errors.Is(err, store.ErrBadUsername):
+	if errors.Is(err, store.ErrBadUsername) {
 		return "A username is 3 to 32 characters: letters, digits, _ . -"
-	case errors.Is(err, store.ErrUsernameTaken):
-		return "That username is taken."
 	}
 	return ""
 }
 
-// changeUsername lets a signed-in person pick a new username. The current
-// password is asked for, so a device left unlocked cannot be used to do it.
+// changeUsername changes the name you sign in with. The current password is
+// asked for, so a device left unlocked cannot be used to do it.
 func (s *Server) changeUsername(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	hash, err := s.st.PasswordHash(u.ID)
@@ -345,7 +313,6 @@ func (s *Server) changeUsername(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.st.Audit(u.ID, name, "user.rename_self", u.Username, "now "+name)
 	if isHX(r) {
 		w.Header().Set("HX-Refresh", "true") // the name is shown all over the page
 		return
@@ -353,7 +320,7 @@ func (s *Server) changeUsername(w http.ResponseWriter, r *http.Request) {
 	back(w, r, "/settings")
 }
 
-// saveInstructions stores the user's personal custom instructions.
+// saveInstructions stores the custom instructions every chat gets.
 func (s *Server) saveInstructions(w http.ResponseWriter, r *http.Request) {
 	text := strings.TrimSpace(r.FormValue("instructions"))
 	if rs := []rune(text); len(rs) > 4000 {

@@ -10,14 +10,14 @@ const (
 	IssueOpen = "open"
 	IssueDone = "done"
 
-	// MaxOpenIssuesPerUser stops one account from flooding the list.
+	// MaxOpenIssuesPerUser keeps the list of open issues short enough to read.
 	MaxOpenIssuesPerUser = 30
 )
 
-// ErrTooManyIssues is returned when a user already has too many open issues.
+// ErrTooManyIssues is returned when there are already too many open issues.
 var ErrTooManyIssues = errors.New("too many open issues")
 
-// Issue is a bug report, idea or question. Every signed-in user can read it.
+// Issue is a bug, idea or question the owner wrote down.
 type Issue struct {
 	ID         int64
 	UserID     int64
@@ -26,7 +26,7 @@ type Issue struct {
 	Title      string
 	Body       string
 	Status     string // open | done
-	Reply      string // one answer from an admin
+	Reply      string // a note: what was done, or what to try next
 	ReplyBy    string
 	CreatedAt  string
 	UpdatedAt  string
@@ -112,7 +112,7 @@ func (s *Store) SetIssueStatus(id int64, status string) error {
 	return err
 }
 
-// SetIssueReply stores an admin's answer (empty text removes it).
+// SetIssueReply stores the note on an issue (empty text removes it).
 func (s *Store) SetIssueReply(id int64, reply, by string) error {
 	reply = clip(strings.TrimSpace(reply), 2000)
 	if reply == "" {

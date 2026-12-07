@@ -23,7 +23,7 @@ import (
 //     shown in the conversation, kept with the chat, backed up with it and
 //     deleted with it.
 //   - Read aloud: a person asks for one answer to be spoken. The recording is
-//     made once and kept on the message; everyone in the chat can play it.
+//     made once and kept on the message, so it plays again without a new call.
 //
 // Both use the models chosen on the Feed settings page ("Pictures, voice and
 // video") and share the Feed's daily limit for the server's models.
@@ -102,15 +102,12 @@ func (e *Engine) addPictureTool(ts *toolset, tc *turnCtx) bool {
 			if err != nil || m == nil {
 				return "Error: no picture model is set up any more. The user can choose one under Feed → More settings → Pictures, voice and video."
 			}
-			shared := p.IsGlobal()
-			if shared {
-				if err := e.mediaLimitLeft(owner); err != nil {
-					return "Error: " + err.Error() + ". Tell the user."
-				}
+			if err := e.mediaLimitLeft(owner); err != nil {
+				return "Error: " + err.Error() + ". Tell the user."
 			}
 			cctx, cancel := context.WithTimeout(ctx, chatPictureTimeout)
 			defer cancel()
-			media, err := llm.GenerateImage(cctx, llm.MediaRequest{BaseURL: p.BaseURL, APIKey: p.APIKey, Model: m.Name, Prompt: prompt, UserURL: !shared})
+			media, err := llm.GenerateImage(cctx, llm.MediaRequest{BaseURL: p.BaseURL, APIKey: p.APIKey, Model: m.Name, Prompt: prompt})
 			if err != nil {
 				if ctx.Err() != nil {
 					return "Error: cancelled"
@@ -125,7 +122,7 @@ func (e *Engine) addPictureTool(ts *toolset, tc *turnCtx) bool {
 			if err != nil {
 				return "Error: the picture could not be saved: " + err.Error()
 			}
-			if _, err := e.st.AddMadeAttachment(tc.thread.ID, tc.callMsgID, owner, att, shared); err != nil {
+			if _, err := e.st.AddMadeAttachment(tc.thread.ID, tc.callMsgID, owner, att, true); err != nil {
 				e.st.RemoveUploads([]store.NewAttachment{att})
 				return "Error: the picture could not be saved: " + err.Error()
 			}
@@ -183,11 +180,8 @@ func (e *Engine) SpeakMessage(ctx context.Context, userID int64, msg *store.Mess
 	if m == nil {
 		return nil, store.ErrNoMediaModel
 	}
-	shared := p.IsGlobal()
-	if shared {
-		if err := e.mediaLimitLeft(userID); err != nil {
-			return nil, err
-		}
+	if err := e.mediaLimitLeft(userID); err != nil {
+		return nil, err
 	}
 	if _, busy := speaking.LoadOrStore(msg.ID, true); busy {
 		return nil, ErrSpeaking
@@ -197,7 +191,7 @@ func (e *Engine) SpeakMessage(ctx context.Context, userID int64, msg *store.Mess
 	cctx, cancel := context.WithTimeout(ctx, chatSpeakTimeout)
 	defer cancel()
 	media, err := llm.Speak(cctx, llm.MediaRequest{BaseURL: p.BaseURL, APIKey: p.APIKey, Model: m.Name, Prompt: text,
-		Voice: e.st.VoiceNameFor(userID, m), UserURL: !shared})
+		Voice: e.st.VoiceNameFor(userID, m)})
 	if err != nil {
 		e.log.Warn("read aloud failed", "message", msg.ID, "err", err)
 		return nil, errors.New("the recording could not be made: " + providerWords(err))
@@ -209,7 +203,7 @@ func (e *Engine) SpeakMessage(ctx context.Context, userID int64, msg *store.Mess
 	if err != nil {
 		return nil, err
 	}
-	if _, err := e.st.AddMadeAttachment(msg.ThreadID, msg.ID, userID, att, shared); err != nil {
+	if _, err := e.st.AddMadeAttachment(msg.ThreadID, msg.ID, userID, att, true); err != nil {
 		e.st.RemoveUploads([]store.NewAttachment{att})
 		return nil, err
 	}

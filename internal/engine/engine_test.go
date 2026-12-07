@@ -20,7 +20,8 @@ import (
 
 // fakeLLM is an OpenAI-compatible streaming endpoint.
 //   - compaction prompt         -> "SUMMARY"
-//   - tools offered, no results -> calls the first tool
+//   - a tool server's tools offered, no results -> calls the first of them
+//     (the built-in tools every chat has are left alone)
 //   - otherwise                 -> "echo: <last user message>"
 func fakeLLM(t *testing.T, delay time.Duration) (*httptest.Server, *atomic.Int32) {
 	var calls atomic.Int32
@@ -45,6 +46,13 @@ func fakeLLM(t *testing.T, delay time.Duration) (*httptest.Server, *atomic.Int32
 		}
 		hasToolResult := false
 		lastUser := ""
+		serverTool := ""
+		for _, tool := range req.Tools {
+			if !builtinTool(tool.Function.Name) {
+				serverTool = tool.Function.Name
+				break
+			}
+		}
 		for _, m := range req.Messages {
 			if m.Role == "tool" {
 				hasToolResult = true
@@ -55,9 +63,9 @@ func fakeLLM(t *testing.T, delay time.Duration) (*httptest.Server, *atomic.Int32
 		}
 		if strings.HasPrefix(req.Messages[0].Content, "You maintain the running memory") {
 			send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": "SUMMARY"}}}})
-		} else if len(req.Tools) > 0 && !hasToolResult {
+		} else if serverTool != "" && !hasToolResult {
 			send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{
-				map[string]any{"index": 0, "id": "c1", "type": "function", "function": map[string]any{"name": req.Tools[0].Function.Name, "arguments": `{"q":`}},
+				map[string]any{"index": 0, "id": "c1", "type": "function", "function": map[string]any{"name": serverTool, "arguments": `{"q":`}},
 			}}}}})
 			send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{
 				map[string]any{"index": 0, "function": map[string]any{"arguments": `"hi"}`}},
@@ -77,6 +85,17 @@ func fakeLLM(t *testing.T, delay time.Duration) (*httptest.Server, *atomic.Int32
 	}))
 	t.Cleanup(srv.Close)
 	return srv, &calls
+}
+
+// builtinTool reports whether a tool is one the engine itself offers (memory,
+// note, tasks, alarm, feed, pictures, groups), not one of a tool server.
+func builtinTool(name string) bool {
+	for _, prefix := range []string{"memory_", "note_", "task_", "alarm_", "feed_", "group_", "make_picture"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // fakeMCP is a Streamable-HTTP MCP server with one "lookup" tool.
@@ -145,8 +164,8 @@ func setup(t *testing.T, llmURL string) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	owner, _ := st.CreateUser("alice", "x", "admin")
-	pid, err := st.CreateProvider(nil, "fake", llmURL, "sk-test")
+	owner, _ := st.CreateOwner("alice", "x")
+	pid, err := st.CreateProvider("fake", llmURL, "sk-test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,26 +180,6 @@ func setup(t *testing.T, llmURL string) *fixture {
 	}
 	t.Cleanup(func() { eng.Shutdown(2 * time.Second) })
 	return &fixture{st: st, eng: eng, owner: owner, modelID: models[0].ID}
-}
-
-// newGroup makes a group owned by the fixture's owner and lets the given
-// people join it as members.
-func newGroup(t *testing.T, f *fixture, members ...int64) int64 {
-	t.Helper()
-	gid, err := f.st.CreateGroup(f.owner, f.modelID, "Team")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range members {
-		tok, err := f.st.CreateInvite(gid, f.owner, "member", time.Hour, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.st.AcceptInvite(tok, m); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return gid
 }
 
 func waitRun(t *testing.T, st *store.Store, runID int64) *store.Run {
@@ -293,30 +292,6 @@ func TestToolLoop(t *testing.T) {
 	}
 }
 
-// A group never uses its owner's personal tool servers, whoever writes.
-func TestGroupDoesNotUseTheOwnersToolServers(t *testing.T) {
-	llmSrv, _ := fakeLLM(t, 0)
-	mcpSrv := fakeMCP(t)
-	f := setup(t, llmSrv.URL)
-	f.st.CreateMCPServer(f.owner, "fake", mcpSrv.URL, "", store.ApprovalAuto)
-	bob, _ := f.st.CreateUser("bob", "x", "user")
-	tid := newGroup(t, f, bob)
-	f.st.SetThreadTool(tid, store.ToolMemory, false) // without its own memory a group has no tools at all here
-	runID, _ := f.eng.Submit(tid, bob, "hi all", nil)
-	r := waitRun(t, f.st, runID)
-	if r.Status != store.RunDone {
-		t.Fatalf("status %s: %s", r.Status, r.Error)
-	}
-	// None of the owner's tools here -> plain echo, with the sender's name prefixed.
-	if got := lastAssistant(t, f.st, runID); got != "echo: [bob]: hi all" {
-		t.Fatalf("reply = %q", got)
-	}
-	// Bob paid for his own turn.
-	if used, _ := f.st.UsedTokens(bob, "monthly"); used != 15 {
-		t.Fatalf("bob used %d", used)
-	}
-}
-
 func TestCompaction(t *testing.T) {
 	llmSrv, _ := fakeLLM(t, 0)
 	f := setup(t, llmSrv.URL)
@@ -349,7 +324,8 @@ func TestCompaction(t *testing.T) {
 	}
 }
 
-func TestQuotaBlocks(t *testing.T) {
+// The token budget stops the AI before the provider is called again.
+func TestTokenBudgetBlocks(t *testing.T) {
 	llmSrv, calls := fakeLLM(t, 0)
 	f := setup(t, llmSrv.URL)
 	f.st.SetQuota(f.owner, store.Quota{Period: "daily", TokenLimit: 10})
@@ -358,8 +334,8 @@ func TestQuotaBlocks(t *testing.T) {
 	waitRun(t, f.st, r1) // uses 15 tokens, over the limit afterwards
 	r2, _ := f.eng.Submit(tid, f.owner, "two", nil)
 	r := waitRun(t, f.st, r2)
-	if r.Status != store.RunFailed || !strings.Contains(r.Error, "quota") {
-		t.Fatalf("want quota failure, got %s %q", r.Status, r.Error)
+	if r.Status != store.RunFailed || !strings.Contains(r.Error, "token budget for today is used up (15 of 10 tokens)") {
+		t.Fatalf("want a budget failure, got %s %q", r.Status, r.Error)
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("LLM called %d times, want 1", calls.Load())

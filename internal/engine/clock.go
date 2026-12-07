@@ -19,12 +19,12 @@ import (
 // providers reuse their prompt cache (cheaper and faster); a clock in the
 // system prompt would throw the whole cache away every minute.
 //
-// Whose clock: in a person's own chat, their time zone (users.timezone, kept
-// up to date by their browser; UTC while unknown). In a group chat people may
-// be in different zones, so the server's own time is used.
+// Whose clock: the owner's time zone (users.timezone, kept up to date by
+// their browser; UTC while unknown).
 //
-// Agent runs start fresh every time, so there is no cache to protect: their
-// prompt simply states the owner's date and time (see AgentSystemPrompt).
+// A wake-up by a chat's alarm starts fresh every time, so there is no cache to
+// protect: its prompt simply states the owner's date and time (see
+// AlarmSystemPrompt).
 
 const stampLayout = "Mon, 2 Jan 2006, 15:04"
 
@@ -47,13 +47,7 @@ func messageStamp(createdAt string, loc *time.Location) string {
 }
 
 // zoneWords names the clock the stamps use, for the system prompt.
-func zoneWords(loc *time.Location, serverTime bool) string {
-	if serverTime {
-		if loc == nil { // the context meter passes no zone; time.In(nil) panics
-			loc = time.UTC
-		}
-		return "the server's time zone (UTC" + time.Now().In(loc).Format("-07:00") + ")"
-	}
+func zoneWords(loc *time.Location) string {
 	if loc == nil || loc == time.UTC || loc.String() == "UTC" {
 		return "UTC"
 	}
@@ -61,13 +55,13 @@ func zoneWords(loc *time.Location, serverTime bool) string {
 }
 
 // clockGuide is the fixed paragraph of the system prompt that explains the stamps.
-func clockGuide(loc *time.Location, serverTime bool) string {
+func clockGuide(loc *time.Location) string {
 	return fmt.Sprintf("Every user message starts with a line in square brackets: the date and time it was sent, in %s. "+
 		"The newest of these lines is the current date and time. Use it for anything about dates and times, "+
-		"such as \"today\", \"tomorrow\" or \"in two hours\". Never write such a line yourself.", zoneWords(loc, serverTime))
+		"such as \"today\", \"tomorrow\" or \"in two hours\". Never write such a line yourself.", zoneWords(loc))
 }
 
-// clockLine is "Wednesday, 11 November 2026, 19:05 (Asia/Dhaka, UTC+06:00)", for agent prompts.
+// clockLine is "Wednesday, 11 November 2026, 19:05 (Asia/Dhaka, UTC+06:00)", for the prompt of an alarm wake-up.
 func clockLine(now time.Time, loc *time.Location) string {
 	if loc == nil {
 		loc = time.UTC

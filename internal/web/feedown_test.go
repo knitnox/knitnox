@@ -50,11 +50,11 @@ func newest(t *testing.T, a *app, userID int64) store.FeedPost {
 	return posts[0]
 }
 
-// A person adds a photo or a drawing of their own to a post, with or without text.
+// The owner adds a photo or a drawing of their own to a post, with or without text.
 func TestFeedOwnPictures(t *testing.T) {
 	a := newApp(t)
-	alice := a.register("alice")
-	bob := a.register("bob")
+	alice := a.owner()
+	bob := a.visitor()
 
 	var shot bytes.Buffer
 	png.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 40, 30)))
@@ -74,8 +74,8 @@ func TestFeedOwnPictures(t *testing.T) {
 	if code := alice.getStatus(fmt.Sprintf("/feed/p/%d/media", p.ID)); code != http.StatusOK {
 		t.Errorf("the owner cannot load the photo: %d", code)
 	}
-	if code := bob.getStatus(fmt.Sprintf("/feed/p/%d/media", p.ID)); code != http.StatusNotFound {
-		t.Errorf("bob can load the photo of a private post: %d", code)
+	if code := bob.getStatus(fmt.Sprintf("/feed/p/%d/media", p.ID)); code == http.StatusOK {
+		t.Errorf("a visitor can load the photo of a post: %d", code)
 	}
 
 	// A drawing by itself, as a drawing program saves it.
@@ -122,8 +122,9 @@ func TestFeedOwnPictures(t *testing.T) {
 // owner chose. Kept posts stay.
 func TestFeedOldPostsAreRemoved(t *testing.T) {
 	a := newApp(t)
-	alice := a.register("alice")
-	bob := a.register("bob")
+	alice := a.owner()
+	bob := a.visitor()
+	bob.csrf = alice.csrf
 
 	var shot bytes.Buffer
 	png.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 4, 4)))
@@ -145,7 +146,6 @@ func TestFeedOldPostsAreRemoved(t *testing.T) {
 	old := add(alice.id, "old, with a photo", 31, true)
 	kept := add(alice.id, "old, kept", 200, true)
 	fresh := add(alice.id, "three weeks", 21, false)
-	bobs := add(bob.id, "bob keeps everything", 400, false)
 
 	if a.st.FeedKeepDays(alice.id) != store.FeedKeepDefault {
 		t.Fatalf("posts are kept for %d days to begin with", a.st.FeedKeepDays(alice.id))
@@ -153,11 +153,14 @@ func TestFeedOldPostsAreRemoved(t *testing.T) {
 	if code, card := alice.hx(fmt.Sprintf("/feed/p/%d/keep", kept.ID), url.Values{"keep": {"1"}}); code != http.StatusOK || !strings.Contains(card, "Kept") || !strings.Contains(card, "Stop keeping") {
 		t.Fatalf("keep: %d %s", code, card)
 	}
-	if code, _ := bob.hx(fmt.Sprintf("/feed/p/%d/keep", fresh.ID), url.Values{"keep": {"1"}}); code != http.StatusNotFound {
-		t.Errorf("bob kept alice's post: %d", code)
+	if code, _ := bob.hx(fmt.Sprintf("/feed/p/%d/keep", fresh.ID), url.Values{"keep": {"1"}}); code != http.StatusUnauthorized {
+		t.Errorf("a visitor kept a post: %d", code)
 	}
-	if code, _, h := bob.post("/feed/settings/keep", url.Values{"keep_days": {"0"}}); code != http.StatusSeeOther || h.Get("Location") != "/feed/settings?done=keep#more" {
-		t.Fatalf("bob's choice: %d %s", code, h.Get("Location"))
+	if code, _, _ := bob.post("/feed/settings/keep", url.Values{"keep_days": {"0"}}); code != http.StatusUnauthorized {
+		t.Fatalf("a visitor's choice: %d", code)
+	}
+	if code, _, h := alice.post("/feed/settings/keep", url.Values{"keep_days": {"30"}}); code != http.StatusSeeOther || h.Get("Location") != "/feed/settings?done=keep#more" {
+		t.Fatalf("the owner's choice: %d %s", code, h.Get("Location"))
 	}
 
 	gone := func(userID int64, p store.FeedPost) bool {
@@ -167,7 +170,7 @@ func TestFeedOldPostsAreRemoved(t *testing.T) {
 	if n, err := a.st.PurgeOldFeedPosts(); err != nil || n != 1 {
 		t.Fatalf("first sweep removed %d: %v", n, err)
 	}
-	if !gone(alice.id, old) || gone(alice.id, kept) || gone(alice.id, fresh) || gone(bob.id, bobs) {
+	if !gone(alice.id, old) || gone(alice.id, kept) || gone(alice.id, fresh) {
 		t.Fatal("the sweep did not remove exactly the one old post")
 	}
 	if _, err := os.Stat(a.st.FeedMediaPath(&old)); !os.IsNotExist(err) {

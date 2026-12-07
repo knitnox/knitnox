@@ -19,21 +19,18 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"knitnox/internal/engine"
 	"knitnox/internal/hub"
 	"knitnox/internal/store"
 )
 
-// Feed: one page of short posts (/feed). A user writes posts there, and the AI
-// in their chats and agents they allowed add posts too (engine/feed.go). A
-// post is private unless its owner shares it with everyone on this server;
-// only the owner can change, share or delete it.
+// Feed: one page of short posts (/feed). The owner writes posts there, and the
+// AI in the chats adds posts too (engine/feed.go). Nobody else sees them.
 //
 // The page shows the newest feedFirstPage posts and loads feedNextPage older
 // ones each time the end of the list comes into view. New posts are announced
 // by a small button instead of being pushed into the list, so nothing moves
 // while someone is reading. Which posts are shown travels with each request as
-// four fields: view, from, agent, q.
+// three fields: view, from, q.
 
 const (
 	feedFirstPage = 20
@@ -44,8 +41,7 @@ const (
 // feedState is which posts the page shows.
 type feedState struct {
 	View  string // mine | public | all | bin
-	From  string // "" | user | ai | agent
-	Agent string // one agent, by name
+	From  string // "" | user | ai
 	Query string
 }
 
@@ -56,9 +52,6 @@ func (st feedState) values() url.Values {
 	}
 	if st.From != "" {
 		v.Set("from", st.From)
-	}
-	if st.Agent != "" {
-		v.Set("agent", st.Agent)
 	}
 	if st.Query != "" {
 		v.Set("q", st.Query)
@@ -80,29 +73,27 @@ func (st feedState) url() string {
 func (st feedState) ViewURL(view string) string {
 	st.View, st.Query = view, ""
 	if view == store.FeedViewBin || view == store.FeedViewPublic {
-		st.From, st.Agent = "", ""
+		st.From = ""
 	}
 	return st.url()
 }
 
-// FromURL is the page address for posts from one kind of author (or one agent).
-func (st feedState) FromURL(from, agent string) string {
-	st.From, st.Agent, st.Query = from, agent, ""
+// FromURL is the page address for posts from one kind of author.
+func (st feedState) FromURL(from string) string {
+	st.From, st.Query = from, ""
 	return st.url()
 }
 
 // Filtered reports whether only some of the posts in this view are shown.
-func (st feedState) Filtered() bool { return st.From != "" || st.Agent != "" || st.Query != "" }
+func (st feedState) Filtered() bool { return st.From != "" || st.Query != "" }
 
 func (st feedState) filter() store.FeedFilter {
-	return store.FeedFilter{View: st.View, From: st.From, Agent: st.Agent, Query: st.Query}
+	return store.FeedFilter{View: st.View, From: st.From, Query: st.Query}
 }
 
-// feedPublicOn reports whether people may share posts on this server.
-func (s *Server) feedPublicOn() bool {
-	st, err := s.st.LoadSettings()
-	return err == nil && st.FeedPublic
-}
+// feedPublicOn reports whether posts can be shared with other accounts. There
+// is one account, so there is nobody to share with: every post is private.
+func (s *Server) feedPublicOn() bool { return false }
 
 func readFeedState(r *http.Request, publicOn bool) feedState {
 	st := feedState{View: r.FormValue("view"), From: r.FormValue("from"), Query: strings.TrimSpace(r.FormValue("q"))}
@@ -119,12 +110,9 @@ func readFeedState(r *http.Request, publicOn bool) feedState {
 		}
 	}
 	switch st.From {
-	case store.FeedByUser, store.FeedByAI, store.FeedByAgent:
+	case store.FeedByUser, store.FeedByAI:
 	default:
 		st.From = ""
-	}
-	if a := strings.TrimSpace(r.FormValue("agent")); a != "" && len(a) <= 200 {
-		st.Agent, st.From = a, store.FeedByAgent
 	}
 	if rs := []rune(st.Query); len(rs) > 100 {
 		st.Query = string(rs[:100])
@@ -137,7 +125,6 @@ type feedPostView struct {
 	store.FeedPost
 	Mine     bool          // the viewer owns it
 	IsNew    bool          // added since the viewer last looked
-	CanPull  bool          // the viewer is an admin and may take it out of the public feed
 	PublicOn bool          // sharing is allowed on this server
 	When     string        // "5 min ago", "Today 14:05", "Mon 14:05", "3 Nov"
 	WhenFull string        // the exact local time
@@ -195,7 +182,6 @@ func feedWhen(ts string, loc *time.Location, now time.Time) (words, full string)
 func (s *Server) viewFeedPost(p store.FeedPost, u *store.User, seen int64, publicOn bool) feedPostView {
 	v := feedPostView{FeedPost: p, Mine: p.UserID == u.ID, PublicOn: publicOn}
 	v.IsNew = seen >= 0 && p.ID > seen && !(v.Mine && p.CreatedBy == store.FeedByUser)
-	v.CanPull = !v.Mine && p.Public && u.IsAdmin()
 	v.When, v.WhenFull = feedWhen(p.CreatedAt, u.Location(), time.Now())
 	if t, err := time.Parse("2006-01-02 15:04:05", p.CreatedAt); err == nil {
 		v.WhenISO = t.UTC().Format(time.RFC3339)
@@ -347,7 +333,7 @@ func (s *Server) feedPage(w http.ResponseWriter, r *http.Request) {
 		"On": s.st.FeedEnabled(u.ID), "BinDays": store.FeedBinDays, "Tab": "feed",
 		"KeepDays": s.st.FeedKeepDays(u.ID), "TZ": u.Location().String(),
 		"BodyMax": store.FeedBodyMax, "ReportMax": store.FeedReportMax, "Kinds": s.eng.FeedMediaKinds(u.ID),
-		"Agents": s.st.FeedAgentNames(u.ID), "BinCount": s.st.CountFeed(u.ID, store.FeedFilter{View: store.FeedViewBin}),
+		"BinCount": s.st.CountFeed(u.ID, store.FeedFilter{View: store.FeedViewBin}),
 		"Empty": len(posts) == 0 && !st.Filtered() && st.View != store.FeedViewBin &&
 			s.st.CountFeed(u.ID, store.FeedFilter{View: store.FeedViewMine}) == 0,
 	}
@@ -430,7 +416,7 @@ func (s *Server) feedCount(w http.ResponseWriter, r *http.Request) {
 }
 
 // feedEvents is the SSE stream of the Feed page: one small event each time a
-// post is added to the viewer's own feed or shared with everyone.
+// post is added to the feed.
 func (s *Server) feedEvents(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -447,8 +433,6 @@ func (s *Server) feedEvents(w http.ResponseWriter, r *http.Request) {
 	defer s.watchThread(hub.FeedUser(me), me)() // no "new post" notification while the Feed is open
 	mine, stopMine := s.hub.Subscribe(hub.FeedUser(me))
 	defer stopMine()
-	shared, stopShared := s.hub.Subscribe(hub.FeedPublic)
-	defer stopShared()
 
 	fmt.Fprint(w, "retry: 5000\n\n")
 	flusher.Flush()
@@ -459,8 +443,6 @@ func (s *Server) feedEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case b := <-mine:
-			fmt.Fprintf(w, "data: %s\n\n", b)
-		case b := <-shared:
 			fmt.Fprintf(w, "data: %s\n\n", b)
 		case <-ping.C:
 			fmt.Fprint(w, "event: ping\ndata:\n\n") // a named event, so the page hears it and knows the connection is alive
@@ -619,28 +601,6 @@ func (s *Server) feedAfter(w http.ResponseWriter, r *http.Request, id int64) {
 	s.renderFeedCard(w, r, p)
 }
 
-// feedShare shares a post with everyone on this server, or makes it private again.
-func (s *Server) feedShare(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.loadFeedPost(w, r)
-	if !ok {
-		return
-	}
-	public := r.FormValue("public") == "1"
-	if public && !s.feedPublicOn() {
-		s.errorPage(w, r, http.StatusForbidden, "Sharing posts is turned off on this server.")
-		return
-	}
-	if err := s.st.SetFeedPublic(p.UserID, p.ID, public); err != nil {
-		s.feedFail(w, r, err)
-		return
-	}
-	if public && !p.Public {
-		s.hub.Publish(hub.FeedPublic, engine.EvFeed, map[string]any{"id": p.ID})
-		go s.pushShared(p.UserID, p.ID)
-	}
-	s.feedAfter(w, r, p.ID)
-}
-
 // feedKeep marks a post so it is never removed for being old, or takes the mark away.
 func (s *Server) feedKeep(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.loadFeedPost(w, r)
@@ -661,21 +621,6 @@ func (s *Server) feedKeepSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/feed/settings?done=keep#more", http.StatusSeeOther)
-}
-
-// feedUnshare lets an admin take someone's post out of the public feed. Its owner keeps it, private.
-func (s *Server) feedUnshare(w http.ResponseWriter, r *http.Request) {
-	id := pathID(r, "id")
-	if err := s.st.UnshareFeedPost(id); err != nil {
-		s.feedFail(w, r, err)
-		return
-	}
-	s.audit(r, "feed.unshare", fmt.Sprint(id), "took a post out of the public feed")
-	if !isHX(r) {
-		back(w, r, "/feed")
-		return
-	}
-	s.renderPartial(w, r, "feed", "feed-gone", map[string]any{"ID": id, "Text": "Taken out of the public feed. Its owner still has it, as a private post."})
 }
 
 // feedDelete moves a post to the bin and leaves a line with Undo in its place.

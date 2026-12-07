@@ -3,7 +3,6 @@ package store
 import (
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -14,10 +13,8 @@ import (
 type User struct {
 	ID           int64
 	Username     string
-	Role         string
-	Disabled     bool
 	CreatedAt    string
-	Instructions string // personal custom instructions (solo chats)
+	Instructions string // custom instructions for every chat
 	Timezone     string // IANA name, e.g. "Asia/Dhaka"; "" = not known yet
 	TimezoneAuto bool   // the browser keeps Timezone up to date
 	ShowThinking bool   // chats show the model's "Thinking" block
@@ -59,9 +56,7 @@ func (s *Store) SetTimezone(userID int64, tz string, auto bool) error {
 	return err
 }
 
-func (u *User) IsAdmin() bool { return u.Role == "admin" }
-
-const userCols = `id, username, role, disabled, created_at, instructions, timezone, timezone_auto, show_thinking, show_tools`
+const userCols = `id, username, created_at, instructions, timezone, timezone_auto, show_thinking, show_tools`
 
 // SetDisplay saves what a person wants to see of the AI's work in a chat.
 func (s *Store) SetDisplay(userID int64, thinking, tools bool) error {
@@ -71,7 +66,7 @@ func (s *Store) SetDisplay(userID int64, thinking, tools bool) error {
 
 func scanUser(sc interface{ Scan(...any) error }) (*User, error) {
 	u := &User{}
-	err := sc.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.CreatedAt, &u.Instructions, &u.Timezone, &u.TimezoneAuto, &u.ShowThinking, &u.ShowTools)
+	err := sc.Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Instructions, &u.Timezone, &u.TimezoneAuto, &u.ShowThinking, &u.ShowTools)
 	return u, err
 }
 
@@ -100,15 +95,6 @@ func (s *Store) CountUsers() (int, error) {
 	return n, err
 }
 
-func (s *Store) CreateUser(username, passwordHash, role string) (int64, error) {
-	res, err := s.DB.Exec(`INSERT INTO users(username, password_hash, role) VALUES (?, ?, ?)`,
-		username, passwordHash, role)
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
-}
-
 func (s *Store) UserByID(id int64) (*User, error) {
 	u, err := scanUser(s.DB.QueryRow(`SELECT `+userCols+` FROM users WHERE id = ?`, id))
 	return u, notFound(err)
@@ -119,7 +105,7 @@ func (s *Store) UserAuth(username string) (*User, string, error) {
 	u := &User{}
 	var hash string
 	err := s.DB.QueryRow(`SELECT `+userCols+`, password_hash FROM users WHERE username = ?`, username).
-		Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.CreatedAt, &u.Instructions, &u.Timezone, &u.TimezoneAuto, &u.ShowThinking, &u.ShowTools, &hash)
+		Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Instructions, &u.Timezone, &u.TimezoneAuto, &u.ShowThinking, &u.ShowTools, &hash)
 	return u, hash, notFound(err)
 }
 
@@ -135,10 +121,7 @@ func (s *Store) SetPassword(userID int64, hash string) error {
 }
 
 // Username rules, checked wherever a name is chosen or changed.
-var (
-	ErrBadUsername   = errors.New("a username is 3 to 32 characters: letters, digits, _ . -")
-	ErrUsernameTaken = errors.New("that username is taken")
-)
+var ErrBadUsername = errors.New("a username is 3 to 32 characters: letters, digits, _ . -")
 
 // ValidUsername reports whether name may be used as a username.
 func ValidUsername(name string) bool {
@@ -153,25 +136,14 @@ func ValidUsername(name string) bool {
 	return true
 }
 
-// SetUsername renames an account. Names are unique whatever their case, but
-// one person may change the case of their own name.
+// SetUsername changes the name the owner signs in with.
 func (s *Store) SetUsername(userID int64, name string) error {
 	name = strings.TrimSpace(name)
 	if !ValidUsername(name) {
 		return ErrBadUsername
 	}
-	var other int64
-	err := s.DB.QueryRow(`SELECT id FROM users WHERE username = ? AND id != ?`, name, userID).Scan(&other)
-	if err == nil {
-		return ErrUsernameTaken
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
 	res, err := s.DB.Exec(`UPDATE users SET username = ? WHERE id = ?`, name, userID)
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") { // someone took it in the same moment
-			return ErrUsernameTaken
-		}
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
@@ -180,82 +152,16 @@ func (s *Store) SetUsername(userID int64, name string) error {
 	return nil
 }
 
-// ListUsers returns every account, oldest first.
-func (s *Store) ListUsers() ([]User, error) {
-	rows, err := s.DB.Query(`SELECT ` + userCols + ` FROM users ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []User
-	for rows.Next() {
-		u, err := scanUser(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *u)
-	}
-	return out, rows.Err()
+// Owner returns the one account of this Knitnox, or ErrNotFound before it is set up.
+func (s *Store) Owner() (*User, error) {
+	u, err := scanUser(s.DB.QueryRow(`SELECT ` + userCols + ` FROM users ORDER BY id LIMIT 1`))
+	return u, notFound(err)
 }
 
 // DeleteOtherSessions signs the user out everywhere except the session of keepToken.
 func (s *Store) DeleteOtherSessions(userID int64, keepToken string) error {
 	_, err := s.DB.Exec(`DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, hashToken(keepToken))
 	return err
-}
-
-func (s *Store) SetUserRole(userID int64, role string) error {
-	_, err := s.DB.Exec(`UPDATE users SET role = ? WHERE id = ?`, role, userID)
-	return err
-}
-
-func (s *Store) SetUserDisabled(userID int64, disabled bool) error {
-	_, err := s.DB.Exec(`UPDATE users SET disabled = ? WHERE id = ?`, b2i(disabled), userID)
-	if err == nil && disabled {
-		_, err = s.DB.Exec(`DELETE FROM sessions WHERE user_id = ?`, userID)
-	}
-	return err
-}
-
-func (s *Store) DeleteUser(userID int64) error {
-	_, err := s.DB.Exec(`DELETE FROM users WHERE id = ?`, userID)
-	return err
-}
-
-// UserRow is a user plus quota information for the admin panel.
-type UserRow struct {
-	User
-	Period     string
-	TokenLimit int64
-	Used       int64
-}
-
-func (s *Store) ListUsersWithQuota() ([]UserRow, error) {
-	rows, err := s.DB.Query(`SELECT u.id, u.username, u.role, u.disabled, u.created_at,
-		COALESCE(q.period, 'monthly'), COALESCE(q.token_limit, 0)
-		FROM users u LEFT JOIN quotas q ON q.user_id = u.id ORDER BY u.id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []UserRow
-	for rows.Next() {
-		var r UserRow
-		if err := rows.Scan(&r.ID, &r.Username, &r.Role, &r.Disabled, &r.CreatedAt, &r.Period, &r.TokenLimit); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for i := range out {
-		out[i].Used, err = s.UsedTokens(out[i].ID, out[i].Period)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
 }
 
 // ---- sessions ----
@@ -288,10 +194,10 @@ func (s *Store) CreateSession(userID int64, ttl time.Duration) (string, error) {
 func (s *Store) SessionUser(token string) (*User, string, error) {
 	u := &User{}
 	var csrf string
-	err := s.DB.QueryRow(`SELECT u.id, u.username, u.role, u.disabled, u.created_at, u.instructions, u.timezone, u.timezone_auto, u.show_thinking, u.show_tools, s.csrf
+	err := s.DB.QueryRow(`SELECT u.id, u.username, u.created_at, u.instructions, u.timezone, u.timezone_auto, u.show_thinking, u.show_tools, s.csrf
 		FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled = 0`, hashToken(token), Now()).
-		Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.CreatedAt, &u.Instructions, &u.Timezone, &u.TimezoneAuto, &u.ShowThinking, &u.ShowTools, &csrf)
+		WHERE s.token_hash = ? AND s.expires_at > ?`, hashToken(token), Now()).
+		Scan(&u.ID, &u.Username, &u.CreatedAt, &u.Instructions, &u.Timezone, &u.TimezoneAuto, &u.ShowThinking, &u.ShowTools, &csrf)
 	return u, csrf, notFound(err)
 }
 

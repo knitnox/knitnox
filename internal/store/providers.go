@@ -1,21 +1,16 @@
 package store
 
-import (
-	"database/sql"
-	"strings"
-)
+import "strings"
 
+// Provider is an OpenAI-compatible endpoint with its key and its models.
 type Provider struct {
-	ID          int64
-	OwnerUserID sql.NullInt64 // invalid = global
-	Name        string
-	BaseURL     string
-	APIKey      string // decrypted; never render this
-	Enabled     bool
-	Models      []Model
+	ID      int64
+	Name    string
+	BaseURL string
+	APIKey  string // decrypted; never render this
+	Enabled bool
+	Models  []Model
 }
-
-func (p *Provider) IsGlobal() bool { return !p.OwnerUserID.Valid }
 
 type Model struct {
 	ID            int64
@@ -30,12 +25,11 @@ type Model struct {
 	VoiceName     string // a voice model: the voice it speaks with, "" = its usual one
 }
 
-// ModelOption is a model a user can pick, with its provider.
+// ModelOption is a model that can be picked, with its provider.
 type ModelOption struct {
 	ModelID      int64
 	ModelName    string
 	ProviderName string
-	Personal     bool
 	Vision       bool
 	Kind         string
 }
@@ -47,52 +41,32 @@ func NormalizeBaseURL(u string) string {
 	return u
 }
 
-func (s *Store) CreateProvider(owner *int64, name, baseURL, apiKey string) (int64, error) {
+func (s *Store) CreateProvider(name, baseURL, apiKey string) (int64, error) {
 	enc, err := s.Box.Seal(apiKey)
 	if err != nil {
 		return 0, err
 	}
-	res, err := s.DB.Exec(`INSERT INTO providers(owner_user_id, name, base_url, api_key_enc) VALUES (?, ?, ?, ?)`,
-		owner, name, NormalizeBaseURL(baseURL), enc)
+	res, err := s.DB.Exec(`INSERT INTO providers(name, base_url, api_key_enc) VALUES (?, ?, ?)`,
+		name, NormalizeBaseURL(baseURL), enc)
 	if err != nil {
 		return 0, err
 	}
 	return res.LastInsertId()
 }
 
-// ownerClause matches providers owned by owner (nil = global).
-func ownerClause(owner *int64) (string, []any) {
-	if owner == nil {
-		return "owner_user_id IS NULL", nil
-	}
-	return "owner_user_id = ?", []any{*owner}
-}
-
-func (s *Store) DeleteProvider(owner *int64, id int64) error {
-	clause, args := ownerClause(owner)
-	_, err := s.DB.Exec(`DELETE FROM providers WHERE id = ? AND `+clause, append([]any{id}, args...)...)
+func (s *Store) DeleteProvider(id int64) error {
+	_, err := s.DB.Exec(`DELETE FROM providers WHERE id = ?`, id)
 	return err
 }
 
-func (s *Store) ToggleProvider(owner *int64, id int64) error {
-	clause, args := ownerClause(owner)
-	_, err := s.DB.Exec(`UPDATE providers SET enabled = 1 - enabled WHERE id = ? AND `+clause, append([]any{id}, args...)...)
+func (s *Store) ToggleProvider(id int64) error {
+	_, err := s.DB.Exec(`UPDATE providers SET enabled = 1 - enabled WHERE id = ?`, id)
 	return err
 }
 
-// ProviderOwnedBy reports whether provider id belongs to owner (nil = global).
-func (s *Store) ProviderOwnedBy(owner *int64, id int64) bool {
-	clause, args := ownerClause(owner)
-	var n int
-	s.DB.QueryRow(`SELECT COUNT(*) FROM providers WHERE id = ? AND `+clause, append([]any{id}, args...)...).Scan(&n)
-	return n > 0
-}
-
-// ListProviders returns providers (with models) for owner (nil = global). Keys are decrypted.
-func (s *Store) ListProviders(owner *int64) ([]Provider, error) {
-	clause, args := ownerClause(owner)
-	rows, err := s.DB.Query(`SELECT id, owner_user_id, name, base_url, api_key_enc, enabled
-		FROM providers WHERE `+clause+` ORDER BY id`, args...)
+// ListProviders returns every provider with its models. Keys are decrypted.
+func (s *Store) ListProviders() ([]Provider, error) {
+	rows, err := s.DB.Query(`SELECT id, name, base_url, api_key_enc, enabled FROM providers ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +91,7 @@ func (s *Store) ListProviders(owner *int64) ([]Provider, error) {
 func (s *Store) scanProvider(sc interface{ Scan(...any) error }) (*Provider, error) {
 	p := &Provider{}
 	var enc []byte
-	if err := sc.Scan(&p.ID, &p.OwnerUserID, &p.Name, &p.BaseURL, &enc, &p.Enabled); err != nil {
+	if err := sc.Scan(&p.ID, &p.Name, &p.BaseURL, &enc, &p.Enabled); err != nil {
 		return nil, err
 	}
 	key, err := s.Box.Open(enc)
@@ -129,8 +103,7 @@ func (s *Store) scanProvider(sc interface{ Scan(...any) error }) (*Provider, err
 }
 
 func (s *Store) ProviderByID(id int64) (*Provider, error) {
-	p, err := s.scanProvider(s.DB.QueryRow(`SELECT id, owner_user_id, name, base_url, api_key_enc, enabled
-		FROM providers WHERE id = ?`, id))
+	p, err := s.scanProvider(s.DB.QueryRow(`SELECT id, name, base_url, api_key_enc, enabled FROM providers WHERE id = ?`, id))
 	return p, notFound(err)
 }
 
@@ -199,44 +172,15 @@ func (s *Store) ToggleModel(id int64) error {
 	return err
 }
 
-// ModelOptions lists enabled models userID may select: global ones plus their own.
-func (s *Store) ModelOptions(userID int64) ([]ModelOption, error) {
-	rows, err := s.DB.Query(`SELECT m.id, m.name, p.name, p.owner_user_id IS NOT NULL, m.vision
-		FROM models m JOIN providers p ON p.id = m.provider_id
-		WHERE m.enabled = 1 AND p.enabled = 1 AND m.kind = 'chat' AND (p.owner_user_id IS NULL OR p.owner_user_id = ?)
-		ORDER BY p.owner_user_id IS NOT NULL, p.name, m.name`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []ModelOption
-	for rows.Next() {
-		var o ModelOption
-		if err := rows.Scan(&o.ModelID, &o.ModelName, &o.ProviderName, &o.Personal, &o.Vision); err != nil {
-			return nil, err
-		}
-		out = append(out, o)
-	}
-	return out, rows.Err()
+// ModelOptions lists the enabled chat models.
+func (s *Store) ModelOptions() ([]ModelOption, error) {
+	return s.KindModelOptions(ModelChat)
 }
 
-// AllGlobalModelOptions is used by the admin settings page (compaction model).
-func (s *Store) AllGlobalModelOptions() ([]ModelOption, error) {
-	rows, err := s.DB.Query(`SELECT m.id, m.name, p.name FROM models m JOIN providers p ON p.id = m.provider_id
-		WHERE p.owner_user_id IS NULL AND m.kind = 'chat' ORDER BY p.name, m.name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []ModelOption
-	for rows.Next() {
-		var o ModelOption
-		if err := rows.Scan(&o.ModelID, &o.ModelName, &o.ProviderName); err != nil {
-			return nil, err
-		}
-		out = append(out, o)
-	}
-	return out, rows.Err()
+// AllModelOptions lists every chat model, enabled or not (for the settings
+// page, where a switched-off model that is still chosen must be shown).
+func (s *Store) AllModelOptions() ([]ModelOption, error) {
+	return s.modelOptions(`m.kind = 'chat'`)
 }
 
 // What a model is for.
@@ -296,13 +240,15 @@ func (s *Store) SetModelVoiceName(id int64, name string) error {
 	return err
 }
 
-// KindModelOptions lists the enabled models of one kind that userID may use:
-// the server's shared ones first, then their own.
-func (s *Store) KindModelOptions(userID int64, kind string) ([]ModelOption, error) {
-	rows, err := s.DB.Query(`SELECT m.id, m.name, p.name, p.owner_user_id IS NOT NULL, m.vision, m.kind
+// KindModelOptions lists the enabled models of one kind.
+func (s *Store) KindModelOptions(kind string) ([]ModelOption, error) {
+	return s.modelOptions(`m.enabled = 1 AND p.enabled = 1 AND m.kind = ?`, kind)
+}
+
+func (s *Store) modelOptions(where string, args ...any) ([]ModelOption, error) {
+	rows, err := s.DB.Query(`SELECT m.id, m.name, p.name, m.vision, m.kind
 		FROM models m JOIN providers p ON p.id = m.provider_id
-		WHERE m.enabled = 1 AND p.enabled = 1 AND m.kind = ? AND (p.owner_user_id IS NULL OR p.owner_user_id = ?)
-		ORDER BY p.owner_user_id IS NOT NULL, p.id, m.name`, kind, userID)
+		WHERE `+where+` ORDER BY p.name, p.id, m.name`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +256,7 @@ func (s *Store) KindModelOptions(userID int64, kind string) ([]ModelOption, erro
 	var out []ModelOption
 	for rows.Next() {
 		var o ModelOption
-		if err := rows.Scan(&o.ModelID, &o.ModelName, &o.ProviderName, &o.Personal, &o.Vision, &o.Kind); err != nil {
+		if err := rows.Scan(&o.ModelID, &o.ModelName, &o.ProviderName, &o.Vision, &o.Kind); err != nil {
 			return nil, err
 		}
 		out = append(out, o)

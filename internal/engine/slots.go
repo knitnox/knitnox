@@ -6,7 +6,7 @@ import (
 )
 
 // slots is a resizable counting semaphore: the limit is read on every
-// acquire, so an admin can change "max parallel generations" at runtime.
+// acquire, so "max parallel generations" can be changed at runtime.
 type slots struct {
 	mu    sync.Mutex
 	inUse int

@@ -11,40 +11,22 @@
 
   <div class="sb-actions">
     <a href="/" class="sb-new">{{template "i-new"}}<span>New chat</span><kbd class="hide-touch">Ctrl+Shift+O</kbd></a>
-    <a href="/groups/new" class="sb-search sb-new-group{{if eq .Nav "group"}} is-active{{end}}">{{template "i-users"}}<span>New group</span></a>
     <button type="button" class="sb-search" data-open-palette aria-haspopup="dialog">
       {{template "i-search"}}<span>Search or jump to…</span><kbd class="hide-touch">Ctrl+K</kbd>
     </button>
   </div>
 
   <nav class="sb-nav" aria-label="Main">
-    <a href="/agents" class="sb-link{{if eq .Nav "agents"}} is-active{{end}}"{{if eq .Nav "agents"}} aria-current="page"{{end}}>{{template "i-bot"}}<span>Agents</span><span class="sb-agents" id="sb-agents"{{if .MyAgents}} data-pulse{{end}}>{{if .AgentsTrouble}}<span class="sb-count is-warn" title="{{.AgentsTrouble}} agent{{if ne .AgentsTrouble 1}}s need{{else}} needs{{end}} a look">{{.AgentsTrouble}}</span>{{end}}{{if .AgentsWorking}}<span class="sb-count is-busy" title="{{.AgentsWorking}} agent{{if ne .AgentsWorking 1}}s{{end}} working now"><i class="status-dot is-busy"></i>{{.AgentsWorking}}</span>{{end}}</span></a>
     <a href="/feed" class="sb-link{{if eq .Nav "feed"}} is-active{{end}}"{{if eq .Nav "feed"}} aria-current="page"{{end}}>{{template "i-feed"}}<span>Feed</span>{{if .FeedNew}}<span class="sb-count" title="{{.FeedNew}} new post{{if ne .FeedNew 1}}s{{end}}">{{.FeedNew}}</span>{{end}}</a>
-    <a href="/plan" class="sb-link{{if eq .Nav "planbook"}} is-active{{end}}"{{if eq .Nav "planbook"}} aria-current="page"{{end}}>{{template "i-plan"}}<span>Plan Book</span>{{if .PlanDue}}<span class="sb-count" title="{{.PlanDue}} task{{if ne .PlanDue 1}}s{{end}} due today or late">{{.PlanDue}}</span>{{end}}</a>
-    <a href="/memory" class="sb-link{{if eq .Nav "memory"}} is-active{{end}}"{{if eq .Nav "memory"}} aria-current="page"{{end}}>{{template "i-brain"}}<span>Memory</span></a>
     <a href="/settings" class="sb-link{{if eq .Nav "settings"}} is-active{{end}}"{{if eq .Nav "settings"}} aria-current="page"{{end}}>{{template "i-settings"}}<span>Settings</span></a>
     <a href="/help" class="sb-link{{if eq .Nav "help"}} is-active{{end}}"{{if eq .Nav "help"}} aria-current="page"{{end}}>{{template "i-bulb"}}<span>Help &amp; guides</span></a>
-    {{if .Me.IsAdmin}}<a href="/admin" class="sb-link{{if eq .Nav "admin"}} is-active{{end}}"{{if eq .Nav "admin"}} aria-current="page"{{end}}>{{template "i-shield"}}<span>Admin panel</span></a>{{end}}
+    <a href="/admin" class="sb-link{{if eq .Nav "admin"}} is-active{{end}}"{{if eq .Nav "admin"}} aria-current="page"{{end}}>{{template "i-server"}}<span>Server</span></a>
   </nav>
 
-  <nav class="sb-threads" id="thread-list" aria-label="Agents and chats">
-    {{if .MyAgents}}
-    <div class="sb-group">
-      <div class="sb-group-label">{{template "i-bot"}}Your agents</div>
-      {{range .MyAgents}}
-      <div class="sb-row{{if eq .ThreadID $cur}} is-active{{end}}">
-        <a href="/t/{{.ThreadID}}" class="sb-item"{{if eq .ThreadID $cur}} aria-current="page"{{end}}>
-          <span class="status-dot is-{{.State}}" data-agent-dot="{{.ID}}" title="{{.StateLabel}}"></span>
-          <span class="sb-title">{{.Name}}</span>
-          {{if .OpenTasks}}<span class="sb-count" title="{{.OpenTasks}} open task{{if ne .OpenTasks 1}}s{{end}}">{{.OpenTasks}}</span>{{end}}
-        </a>
-      </div>
-      {{end}}
-    </div>
-    {{end}}
+  <nav class="sb-threads" id="thread-list" aria-label="Chats">
     {{range .ThreadGroups}}
     <div class="sb-group">
-      <div class="sb-group-label">{{if eq .Label "Pinned"}}{{template "i-pin"}}{{else if eq .Label "Groups"}}{{template "i-users"}}{{end}}{{.Label}}</div>
+      <div class="sb-group-label">{{if eq .Label "Pinned"}}{{template "i-pin"}}{{end}}{{.Label}}</div>
       {{range .Items}}{{template "sb-item" (dict_item . $cur)}}{{end}}
     </div>
     {{else}}
@@ -65,7 +47,7 @@
     <details class="user-menu">
       <summary>
         <span class="avatar">{{initial .Me.Username}}</span>
-        <span class="um-name"><b>{{.Me.Username}}</b><small>{{if .Me.IsAdmin}}Administrator{{else}}Member{{end}}</small></span>
+        <span class="um-name"><b>{{.Me.Username}}</b></span>
         {{template "i-chevrons"}}
       </summary>
       <div class="menu" role="menu">
@@ -106,43 +88,26 @@
   <div class="palette-box" role="dialog" aria-modal="true" aria-label="Search and jump">
     <div class="palette-input">
       {{template "i-search"}}
-      <input type="text" id="palette-q" placeholder="Search chats, agents and pages…" aria-label="Search chats, agents and pages" aria-controls="palette-list" autocomplete="off" spellcheck="false" maxlength="200">
+      <input type="text" id="palette-q" placeholder="Search chats and pages…" aria-label="Search chats and pages" aria-controls="palette-list" autocomplete="off" spellcheck="false" maxlength="200">
       <kbd>Esc</kbd>
     </div>
     <div class="palette-list" id="palette-list" role="listbox" aria-label="Results">
       <div class="pal-label">Go to</div>
       <a class="pal-item" role="option" href="/" data-k="home start">{{template "i-new"}}<span><b>New chat</b><small>Start a fresh conversation</small></span></a>
-      <a class="pal-item" role="option" href="/groups/new" data-k="group chat people team together invite members shared create start">{{template "i-users"}}<span><b>New group</b><small>A chat for several people, with a memory and tools of its own</small></span></a>
-      <a class="pal-item" role="option" href="/agents" data-k="bots workers automation schedule create background">{{template "i-bot"}}<span><b>Agents</b><small>Background helpers with their own job, tasks and tools</small></span></a>
-      <a class="pal-item" role="option" href="/agents/new" data-k="create add agent bot worker helper automation schedule">{{template "i-plus"}}<span><b>New agent</b><small>Create a background helper in three questions</small></span></a>
-      <a class="pal-item" role="option" href="/store" data-k="install ready-made templates share">{{template "i-sparkles"}}<span><b>Agent store</b><small>Ready-made agents shared on this server</small></span></a>
-      <a class="pal-item" role="option" href="/feed" data-k="posts news updates timeline reports summary agents share public private what happened">{{template "i-feed"}}<span><b>Feed</b><small>Short posts from you, the AI and your agents, newest first</small></span></a>
-      <a class="pal-item" role="option" href="/plan" data-k="tasks todo to-do projects planner due deadline reminders checklist my tasks">{{template "i-plan"}}<span><b>Plan Book</b><small>Your tasks and projects; the AI and your agents can help with them</small></span></a>
-      <a class="pal-item" role="option" href="/plan?view=today" data-k="plan book tasks due late overdue now">{{template "i-clock"}}<span><b>Due today</b><small>Tasks in your Plan Book that are due today or late</small></span></a>
-      <a class="pal-item" role="option" href="/memory" data-k="remember facts notes knowledge forget recall about me">{{template "i-brain"}}<span><b>Memory</b><small>What the AI remembers about you, to read, change or delete</small></span></a>
-      <a class="pal-item" role="option" href="/memory/things" data-k="memory graph map people places projects entities connections relations">{{template "i-graph"}}<span><b>Things &amp; connections</b><small>The people, places and projects in your memory</small></span></a>
-      <a class="pal-item" role="option" href="/memory/settings" data-k="memory on off embedding smart search export delete">{{template "i-power"}}<span><b>Memory settings</b><small>Turn memory on or off, choose how it searches</small></span></a>
-      <a class="pal-item" role="option" href="/settings" data-k="account profile usage quota">{{template "i-settings"}}<span><b>Settings</b><small>Your account and how Knitnox behaves for you</small></span></a>
+      <a class="pal-item" role="option" href="/feed" data-k="posts news updates timeline reports summary what happened">{{template "i-feed"}}<span><b>Feed</b><small>Short posts from you and the AI in your chats, newest first</small></span></a>
+      <a class="pal-item" role="option" href="/settings" data-k="account profile password username">{{template "i-settings"}}<span><b>Settings</b><small>Your account and how Knitnox behaves</small></span></a>
       <a class="pal-item" role="option" href="/settings#appearance" data-k="theme dark light colour color accent look">{{template "i-eye"}}<span><b>Appearance</b><small>Light or dark theme, accent colour</small></span></a>
       <a class="pal-item" role="option" href="/settings#tools" data-k="mcp servers connect plugins integrations">{{template "i-plug"}}<span><b>Tools (MCP servers)</b><small>Connect tools the AI can use</small></span></a>
-      <a class="pal-item" role="option" href="/settings#keys" data-k="api key provider openai model own">{{template "i-key"}}<span><b>Your API keys</b><small>Use your own AI provider</small></span></a>
       <a class="pal-item" role="option" href="/settings#notifications" data-k="push alerts bell">{{template "i-bell"}}<span><b>Notifications</b><small>Get told when a reply is ready</small></span></a>
       <a class="pal-item" role="option" href="/help/guide" data-k="help manual how to docs learn">{{template "i-bulb"}}<span><b>User guide</b><small>How everything works, step by step</small></span></a>
       <a class="pal-item" role="option" href="/help/features" data-k="help what can it do limits">{{template "i-list"}}<span><b>Features</b><small>Everything Knitnox can do today</small></span></a>
-      <a class="pal-item" role="option" href="/issues" data-k="bug idea question feedback problem report">{{template "i-alert"}}<span><b>Report an issue</b><small>Bugs, ideas and questions</small></span></a>
-      {{if .Me.IsAdmin}}
-      <a class="pal-item" role="option" href="/admin/providers" data-k="admin models shared openai">{{template "i-server"}}<span><b>Admin: providers and models</b><small>The AI models everyone can use</small></span></a>
-      <a class="pal-item" role="option" href="/admin/users" data-k="admin people accounts quota members">{{template "i-users"}}<span><b>Admin: users</b><small>Accounts, roles and limits</small></span></a>
-      <a class="pal-item" role="option" href="/admin/usage" data-k="admin tokens cost statistics">{{template "i-chart"}}<span><b>Admin: usage</b><small>Tokens and estimated cost</small></span></a>
-      <a class="pal-item" role="option" href="/admin/settings" data-k="admin signup server limits">{{template "i-shield"}}<span><b>Admin: server settings</b><small>Sign-up, limits and defaults</small></span></a>
-      {{end}}
-      {{if .MyAgents}}
-      <div class="pal-label">Your agents</div>
-      {{range .MyAgents}}<a class="pal-item" role="option" href="/t/{{.ThreadID}}" data-k="agent">{{template "i-bot"}}<span><b>{{.Name}}</b><small>{{if .Description}}{{.Description}}{{else}}Agent{{end}}</small></span></a>{{end}}
-      {{end}}
+      <a class="pal-item" role="option" href="/issues" data-k="bug idea question feedback problem report">{{template "i-alert"}}<span><b>Issues</b><small>Your list of bugs, ideas and questions</small></span></a>
+      <a class="pal-item" role="option" href="/admin/providers" data-k="server models api key provider openai ollama">{{template "i-server"}}<span><b>Providers and models</b><small>The AI models your chats can use, and their keys</small></span></a>
+      <a class="pal-item" role="option" href="/admin/usage" data-k="server tokens cost statistics budget limit">{{template "i-chart"}}<span><b>Usage and token budget</b><small>Tokens, estimated cost and the limit you set</small></span></a>
+      <a class="pal-item" role="option" href="/admin/settings" data-k="server limits backup memory embedding">{{template "i-settings"}}<span><b>Server settings</b><small>Limits, backups and how the memory is searched</small></span></a>
       {{if .HasChats}}
       <div class="pal-label">Chats</div>
-      {{range .ThreadGroups}}{{range .Items}}<a class="pal-item pal-chat" role="option" href="/t/{{.ID}}"{{if .Group}} data-k="group"{{end}}><span><b>{{.Title}}</b>{{if .Group}}<small>Group</small>{{end}}</span></a>{{end}}{{end}}
+      {{range .ThreadGroups}}{{range .Items}}<a class="pal-item pal-chat" role="option" href="/t/{{.ID}}"{{if .Alarm}} data-k="alarm wake up schedule reminder"{{end}}><span><b>{{.Title}}</b>{{if eq .Alarm "on"}}<small>Alarm set</small>{{else if .Alarm}}<small>Alarm paused</small>{{end}}</span></a>{{end}}{{end}}
       {{range .Archived}}<a class="pal-item pal-chat" role="option" href="/t/{{.ID}}" data-k="archived"><span><b>{{.Title}}</b><small>Archived</small></span></a>{{end}}
       {{end}}
       <div class="pal-label" data-always>Messages</div>
@@ -159,27 +124,23 @@
 <div class="sb-row{{if eq $t.ID .Cur}} is-active{{end}}" data-thread-row="{{$t.ID}}" data-title="{{$t.Title}}">
   <a href="/t/{{$t.ID}}" class="sb-item"{{if eq $t.ID .Cur}} aria-current="page"{{end}}>
     <span class="sb-title">{{$t.Title}}</span>
-    {{if $t.Group}}<span class="sb-people" title="A group with {{$t.Members}} {{if eq $t.Members 1}}person{{else}}people{{end}}">{{template "i-users"}}{{$t.Members}}</span>{{end}}
+    <span class="sb-alarm" data-alarm="{{$t.Alarm}}"{{if not $t.Alarm}} hidden{{end}} title="{{if eq $t.Alarm "paused"}}This chat's alarm is paused{{else}}This chat has an alarm: the AI will work here by itself{{end}}">{{template "i-alarm"}}</span>
   </a>
   <details class="sb-menu">
     <summary class="icon-btn sm" aria-label="Chat options">{{template "i-more"}}</summary>
     <div class="menu" role="menu">
-      {{if eq $t.Role "owner"}}<button type="button" data-rename="{{$t.ID}}">{{template "i-pencil"}}Rename</button>{{end}}
+      <button type="button" data-rename="{{$t.ID}}">{{template "i-pencil"}}Rename</button>
       <button type="button" data-flag="/t/{{$t.ID}}/flag" data-flag-name="pinned" data-on="{{if $t.Pinned}}0{{else}}1{{end}}">{{template "i-pin"}}{{if $t.Pinned}}Unpin{{else}}Pin{{end}}</button>
       <button type="button" data-flag="/t/{{$t.ID}}/flag" data-flag-name="archived" data-on="{{if $t.Archived}}0{{else}}1{{end}}">{{template "i-archive"}}{{if $t.Archived}}Unarchive{{else}}Archive{{end}}</button>
       <a href="/t/{{$t.ID}}/export" role="menuitem">{{template "i-download"}}Export as Markdown</a>
       <div class="menu-sep"></div>
-      {{if eq $t.Role "owner"}}
-      <button type="button" class="danger-text" data-delete="/t/{{$t.ID}}/delete" data-name="{{$t.Title}}">{{template "i-trash"}}{{if $t.Group}}Delete group{{else}}Delete chat{{end}}</button>
-      {{else}}
-      <button type="button" class="danger-text" data-leave="/t/{{$t.ID}}/leave" data-name="{{$t.Title}}">{{template "i-logout"}}Leave group</button>
-      {{end}}
+      <button type="button" class="danger-text" data-delete="/t/{{$t.ID}}/delete" data-name="{{$t.Title}}">{{template "i-trash"}}Delete chat</button>
     </div>
   </details>
 </div>
 {{end}}
 
-{{/* ---------- page header for settings/admin pages ---------- */}}
+{{/* ---------- page header for the settings and server pages ---------- */}}
 {{define "page-top"}}
 <header class="topbar">
   <button class="icon-btn only-mobile" type="button" data-toggle-sidebar aria-label="Open menu">{{template "i-panel"}}</button>
@@ -188,7 +149,7 @@
 </header>
 {{end}}
 
-{{/* ---------- provider + model management (/settings personal, /admin global) ---------- */}}
+{{/* ---------- provider + model management (Server → Providers) ---------- */}}
 {{define "providers"}}
 <div id="providers" class="stack">
   {{range .Providers}}
@@ -244,7 +205,7 @@
               hx-post="{{$.Base}}/providers/{{.ID}}/models" hx-target="#providers" hx-swap="outerHTML">
           <input type="hidden" name="_csrf" value="{{$.CSRF}}">
           <label>Model ID <input name="name" placeholder="e.g. gpt-4o-mini" required></label>
-          <label>What it is for <small class="muted">chat models answer in chats; the others are used by Memory and the Feed</small>
+          <label>What it is for <small class="muted">chat models answer in chats; the others are used by the memory of chats and by the Feed</small>
             <select name="kind" data-kind-pick>{{range modelKinds}}<option value="{{.}}">{{kindLabel .}}</option>{{end}}</select></label>
           <label data-kind-only="voice" hidden>Voice name <small class="muted">which voice it speaks with, as the provider calls it (OpenAI: alloy, nova… Gemini: Kore, Puck…); leave empty for the model's usual voice</small>
             <input name="voice_name" maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
@@ -298,23 +259,6 @@
 </div>
 {{end}}
 
-{{/* ---------- where a model of your own lives: a provider you already have, or a new address and key ---------- */}}
-{{/* used by the small "add my own model" forms in Feed settings and Memory settings; needs .Providers (the user's own) */}}
-{{define "model-quick-provider"}}
-{{if .Providers}}
-<label class="span-2">Provider
-  <select name="provider_id" data-quick-provider>
-    {{range .Providers}}<option value="{{.ID}}">{{.Name}} · {{.BaseURL}}</option>{{end}}
-    <option value="0">A new provider…</option>
-  </select>
-</label>
-{{end}}
-<div class="span-2 form-grid quick-new-provider">
-  <label>Provider address <small class="muted">the “base URL” from the provider's documentation</small><input name="base_url" placeholder="https://api.openai.com/v1" autocomplete="off"{{if not .Providers}} required{{end}}></label>
-  <label>API key <small class="muted">kept encrypted; optional for a local server</small><input name="api_key" type="password" placeholder="sk-…" autocomplete="off"></label>
-</div>
-{{end}}
-
 {{define "provider_form"}}
 <details class="card add-card"{{if not .Providers}} open{{end}}>
   <summary>{{template "i-plus"}}<span>Add a provider</span></summary>
@@ -332,14 +276,14 @@
 {{end}}
 
 {{/* The map of things and connections: memory.js draws it from .Base/graph and links to .Base/things/{id}.
-     .Focus = thing to start from (0 = overview). .Group = it is a group's memory, not the reader's own. */}}
+     .Focus = thing to start from (0 = overview). */}}
 {{define "mem-map"}}
 <div class="card graph-card">
   <div class="graph-head">
-    <p class="hint">{{if .Focus}}This thing and what it is linked to.{{else if .Group}}The group's best-connected things.{{else}}Your best-connected things.{{end}} Arrows show which way a connection reads. <b>Click a circle</b> to see what else it connects to. Drag circles to tidy up.</p>
+    <p class="hint">{{if .Focus}}This thing and what it is linked to.{{else}}This chat's best-connected things.{{end}} Arrows show which way a connection reads. <b>Click a circle</b> to see what else it connects to. Drag circles to tidy up.</p>
     <button type="button" class="btn ghost sm" data-graph-reset>{{template "i-refresh"}}Start over</button>
   </div>
-  <div class="graph{{if .Focus}} is-focus{{end}}" id="mem-graph" data-src="{{.Base}}/graph" data-things="{{.Base}}/things" data-focus="{{.Focus}}" role="group" aria-label="Map of the things in {{if .Group}}the group's{{else}}your{{end}} memory">
+  <div class="graph{{if .Focus}} is-focus{{end}}" id="mem-graph" data-src="{{.Base}}/graph" data-things="{{.Base}}/things" data-focus="{{.Focus}}" role="group" aria-label="Map of the things in this chat's memory">
     <p class="graph-empty hint">Drawing the map…</p>
   </div>
   <div class="graph-info" id="mem-graph-info" aria-live="polite"></div>

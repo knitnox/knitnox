@@ -14,8 +14,7 @@ type MCPServer struct {
 	Headers  string // decrypted "Key: Value" lines; never render
 	Enabled  bool
 	Approval string // ApprovalAuto | ApprovalAsk
-	AgentID  int64  // > 0: belongs to that agent only; 0: one of the user's shared servers
-	GroupID  int64  // > 0: belongs to that group only (the group's thread id)
+	ThreadID int64  // > 0: belongs to that chat only; 0: one of the user's servers, for all their own chats
 }
 
 func (m *MCPServer) Asks() bool { return m.Approval == ApprovalAsk }
@@ -64,7 +63,7 @@ func (s *Store) scanMCP(rows interface {
 	for rows.Next() {
 		var m MCPServer
 		var enc []byte
-		if err := rows.Scan(&m.ID, &m.UserID, &m.Name, &m.URL, &enc, &m.Enabled, &m.Approval, &m.AgentID, &m.GroupID); err != nil {
+		if err := rows.Scan(&m.ID, &m.UserID, &m.Name, &m.URL, &enc, &m.Enabled, &m.Approval, &m.ThreadID); err != nil {
 			return nil, err
 		}
 		h, err := s.Box.Open(enc)
@@ -77,12 +76,12 @@ func (s *Store) scanMCP(rows interface {
 	return out, rows.Err()
 }
 
-const mcpCols = `id, user_id, name, url, headers_enc, enabled, approval, COALESCE(agent_id, 0), COALESCE(group_id, 0)`
+const mcpCols = `id, user_id, name, url, headers_enc, enabled, approval, COALESCE(thread_id, 0)`
 
-// ListMCPServers returns a user's shared servers (not the ones that belong to
-// a single agent or to a group; see ListAgentOwnServers and ListGroupServers).
+// ListMCPServers returns the owner's servers, the ones every chat can use
+// (not the ones that belong to a single chat; see ThreadMCPServers).
 func (s *Store) ListMCPServers(userID int64) ([]MCPServer, error) {
-	rows, err := s.DB.Query(`SELECT `+mcpCols+` FROM mcp_servers WHERE user_id = ? AND agent_id IS NULL AND group_id IS NULL ORDER BY id`, userID)
+	rows, err := s.DB.Query(`SELECT `+mcpCols+` FROM mcp_servers WHERE user_id = ? AND thread_id IS NULL ORDER BY id`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -104,48 +103,41 @@ func (s *Store) MCPServerByID(userID, id int64) (*MCPServer, error) {
 	return &list[0], nil
 }
 
-// ThreadMCPServers returns the enabled servers the AI may use in a thread:
-//   - personal chat: all of the owner's enabled servers
-//   - group:         the group's own servers, never the owner's personal ones
+// ThreadMCPServers returns the enabled servers the AI may use in a chat: the
+// ones for every chat, and the ones of this chat only.
 func (s *Store) ThreadMCPServers(t *Thread) ([]MCPServer, error) {
-	q, arg := `user_id = ? AND agent_id IS NULL AND group_id IS NULL`, t.OwnerUserID
-	if t.IsGroup() {
-		q, arg = `group_id = ?`, t.ID
-	}
-	rows, err := s.DB.Query(`SELECT `+mcpCols+` FROM mcp_servers WHERE enabled = 1 AND `+q+` ORDER BY id`, arg)
+	rows, err := s.DB.Query(`SELECT `+mcpCols+` FROM mcp_servers
+		WHERE enabled = 1 AND ((user_id = ? AND thread_id IS NULL) OR thread_id = ?) ORDER BY id`, t.OwnerUserID, t.ID)
 	if err != nil {
 		return nil, err
 	}
 	return s.scanMCP(rows)
 }
 
-// CreateGroupMCPServer adds a tool server that belongs to one group. It is
-// kept under the group owner's account, who is the only one to manage it.
-func (s *Store) CreateGroupMCPServer(t *Thread, name, url, headers, approval string) error {
-	if !t.IsGroup() {
-		return ErrNotGroup
-	}
+// CreateThreadMCPServer adds a tool server that belongs to one chat. It is
+// kept under the chat owner's account, who is the only one to manage it.
+func (s *Store) CreateThreadMCPServer(t *Thread, name, url, headers, approval string) error {
 	enc, err := s.Box.Seal(headers)
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.Exec(`INSERT INTO mcp_servers(user_id, name, url, headers_enc, approval, group_id) VALUES (?, ?, ?, ?, ?, ?)`,
+	_, err = s.DB.Exec(`INSERT INTO mcp_servers(user_id, name, url, headers_enc, approval, thread_id) VALUES (?, ?, ?, ?, ?, ?)`,
 		t.OwnerUserID, name, url, enc, normalizeApproval(approval), t.ID)
 	return err
 }
 
-// ListGroupServers returns every tool server of a group, enabled or not.
-func (s *Store) ListGroupServers(groupID int64) ([]MCPServer, error) {
-	rows, err := s.DB.Query(`SELECT `+mcpCols+` FROM mcp_servers WHERE group_id = ? ORDER BY id`, groupID)
+// ListThreadServers returns every tool server of one chat, enabled or not.
+func (s *Store) ListThreadServers(threadID int64) ([]MCPServer, error) {
+	rows, err := s.DB.Query(`SELECT `+mcpCols+` FROM mcp_servers WHERE thread_id = ? ORDER BY id`, threadID)
 	if err != nil {
 		return nil, err
 	}
 	return s.scanMCP(rows)
 }
 
-// GroupServer returns one of a group's tool servers.
-func (s *Store) GroupServer(groupID, serverID int64) (*MCPServer, error) {
-	rows, err := s.DB.Query(`SELECT `+mcpCols+` FROM mcp_servers WHERE id = ? AND group_id = ?`, serverID, groupID)
+// ThreadServer returns one of a chat's own tool servers.
+func (s *Store) ThreadServer(threadID, serverID int64) (*MCPServer, error) {
+	rows, err := s.DB.Query(`SELECT `+mcpCols+` FROM mcp_servers WHERE id = ? AND thread_id = ?`, serverID, threadID)
 	if err != nil {
 		return nil, err
 	}

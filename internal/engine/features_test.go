@@ -221,19 +221,6 @@ func TestInstructionsFileTextAndReasoning(t *testing.T) {
 	}
 }
 
-func TestGroupChatIgnoresPersonalInstructions(t *testing.T) {
-	srv, body := captureLLM(t)
-	f := setup(t, srv.URL)
-	f.st.SetInstructions(f.owner, "SECRET-PERSONAL")
-	bob, _ := f.st.CreateUser("bob", "x", "user")
-	tid := newGroup(t, f, bob)
-	runID, _ := f.eng.Submit(tid, bob, "hi", nil)
-	waitRun(t, f.st, runID)
-	if strings.Contains(body.Load().(string), "SECRET-PERSONAL") {
-		t.Fatal("owner's personal instructions leaked into a group chat")
-	}
-}
-
 func TestSearchAndPaging(t *testing.T) {
 	llmSrv, _ := fakeLLM(t, 0)
 	f := setup(t, llmSrv.URL)
@@ -252,11 +239,6 @@ func TestSearchAndPaging(t *testing.T) {
 	}
 	if !strings.Contains(hits[0].Snippet, "[[pelican") {
 		t.Fatalf("snippet lacks highlight: %q", hits[0].Snippet)
-	}
-	// Another user sees nothing.
-	bob, _ := f.st.CreateUser("bob", "x", "user")
-	if hits, _ := f.st.SearchMessages(bob, "pelican", 50); len(hits) != 0 {
-		t.Fatalf("bob saw %d hits", len(hits))
 	}
 	// Paging: last 2 messages, then the page before them.
 	page, _ := f.st.ListMessages(tid, 2)

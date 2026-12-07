@@ -9,11 +9,12 @@ import (
 
 // Groups of built-in tools that can be switched off for one chat.
 const (
-	ToolMemory   = "memory"
-	ToolPlan     = "plan"
+	ToolMemory   = "memory" // the chat's own memory
+	ToolChats    = "chats"  // reading the memory of the owner's other chats
+	ToolTasks    = "tasks"  // the chat's note and task list
+	ToolAlarm    = "alarm"  // the AI setting the chat's alarm
 	ToolFeed     = "feed"
 	ToolPictures = "pictures"
-	ToolAgents   = "agents"
 )
 
 // ToolServerKey is the key of one tool (MCP) server.
@@ -24,7 +25,7 @@ var ErrBadToolKey = errors.New("unknown tool")
 
 func validToolKey(key string) bool {
 	switch key {
-	case ToolMemory, ToolPlan, ToolFeed, ToolPictures, ToolAgents:
+	case ToolMemory, ToolChats, ToolTasks, ToolAlarm, ToolFeed, ToolPictures:
 		return true
 	}
 	rest, ok := strings.CutPrefix(key, "mcp:")

@@ -31,15 +31,12 @@ func TestTimeStamps(t *testing.T) {
 	if got := clockLine(now, dhaka); got != "Wednesday, 11 November 2026, 19:05 (Asia/Dhaka, UTC+06:00)" {
 		t.Errorf("clock in Dhaka = %q", got)
 	}
-	if got := clockGuide(dhaka, false); !strings.Contains(got, "the user's time zone (Asia/Dhaka)") {
+	if got := clockGuide(dhaka); !strings.Contains(got, "the user's time zone (Asia/Dhaka)") {
 		t.Errorf("guide = %q", got)
 	}
-	if got := clockGuide(time.Local, true); !strings.Contains(got, "the server's time zone (UTC") {
-		t.Errorf("group guide = %q", got)
-	}
-	// The context meter of a group chat passes no zone; this used to panic.
-	if got := clockGuide(nil, true); !strings.Contains(got, "the server's time zone (UTC+00:00)") {
-		t.Errorf("group guide without a zone = %q", got)
+	// Without a zone the stamps are in UTC; this used to panic.
+	if got := clockGuide(nil); !strings.Contains(got, "it was sent, in UTC.") {
+		t.Errorf("guide without a zone = %q", got)
 	}
 }
 
@@ -113,30 +110,19 @@ func TestRunsAreToldTheTimeWithoutBreakingThePromptCache(t *testing.T) {
 		}
 	}
 
-	// A group chat goes by the server's clock, whatever the members' zones are.
-	bob, _ := f.st.CreateUser("bob", "x", "user")
-	f.st.SetTimezone(bob, "America/Lima", true)
-	gid := newGroup(t, f, bob)
-	waitRun(t, f.st, mustSubmit(t, f, gid, bob, "hello all"))
-	group := last()
-	if sys := group[0].Content; !strings.Contains(sys, "the server's time zone (UTC") || strings.Contains(sys, "Asia/Dhaka") || strings.Contains(sys, "America/Lima") {
-		t.Errorf("group system prompt = %q", sys)
+	// A wake-up by the chat's alarm starts fresh: its prompt states the owner's date and time.
+	if err := f.eng.SetAlarm(tid, time.Now().Add(time.Hour), "go", 0, store.ByUser); err != nil {
+		t.Fatal(err)
 	}
-	newest := group[len(group)-1].Content
-	if want := timeStamp(time.Now(), time.Local) + "\n[bob]: hello all"; newest != want &&
-		newest != timeStamp(time.Now().Add(-time.Minute), time.Local)+"\n[bob]: hello all" {
-		t.Errorf("group message = %q, want %q", newest, want)
+	if err := f.eng.RingNow(tid); err != nil {
+		t.Fatal(err)
 	}
-
-	// Agents start fresh each run: their prompt states the owner's date and time.
-	a := newAgent(t, f, store.Agent{Name: "Helper", Instructions: "Help."})
-	id, _ := f.eng.RunAgent(a, "go")
-	waitRun(t, f.st, id)
-	agent := last()
-	if sys := agent[0].Content; !strings.Contains(sys, "Current date and time for alice: ") || !strings.Contains(sys, "(Asia/Dhaka, UTC+06:00)") {
-		t.Errorf("agent prompt has no local time: %q", sys)
+	waitThreadIdle(t, f, tid)
+	woke := last()
+	if sys := woke[0].Content; !strings.Contains(sys, "Current date and time for alice: ") || !strings.Contains(sys, "(Asia/Dhaka, UTC+06:00)") {
+		t.Errorf("the wake-up's prompt has no local time: %q", sys)
 	}
-	if stampRe.MatchString(agent[len(agent)-1].Content) {
-		t.Errorf("an agent's message is stamped as well: %q", agent[len(agent)-1].Content)
+	if stampRe.MatchString(woke[len(woke)-1].Content) {
+		t.Errorf("the alarm's prompt is stamped as well: %q", woke[len(woke)-1].Content)
 	}
 }

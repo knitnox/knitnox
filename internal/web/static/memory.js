@@ -1,8 +1,7 @@
-// Knitnox memory page (loaded only there).
-//   - the form: "Add another connection" row
-//   - the map: a small force-directed drawing of things and their
-//     connections. It starts with a handful of things and brings in the
-//     neighbours of whatever you click, so it never loads the whole graph.
+// The memory page of a chat (loaded only there): the map, a small
+// force-directed drawing of things and their connections. It starts with a
+// handful of things and brings in the neighbours of whatever you click, so it
+// never loads the whole graph.
 // CSP forbids inline styles, so the map is SVG positioned with attributes.
 (() => {
   "use strict";
@@ -20,23 +19,12 @@
     return n;
   }
 
-  // ---------- form: one more empty connection row ----------
-  document.addEventListener("click", (e) => {
-    const add = e.target.closest("[data-rel-add]");
-    if (!add) return;
-    const rows = $("[data-rel-rows]", add.parentElement);
-    const row = rows.lastElementChild.cloneNode(true);
-    for (const input of row.querySelectorAll("input")) input.value = "";
-    rows.append(row);
-    $("input", row).focus();
-  });
-
   // ---------- the map ----------
   const box = $("#mem-graph");
   if (!box) return;
   const info = $("#mem-graph-info");
   const src = box.dataset.src;
-  const things = box.dataset.things || "/memory/things"; // pages of the things (a group has its own)
+  const things = box.dataset.things; // the pages of the things of this chat
   const home = Number(box.dataset.focus) || 0; // thing to start from (0 = overview)
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const MAX_NODES = 250;

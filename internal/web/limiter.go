@@ -19,8 +19,7 @@ import (
 //	              stranger cannot lock a known name out by failing a
 //	              few times on purpose                                 (100)
 //
-// A successful login clears the first two for that person. The same type also
-// counts sign-ups per address ("signup:IP").
+// A successful login clears the first two for that person.
 type loginLimiter struct {
 	mu       sync.Mutex
 	failures map[string]*failureInfo
@@ -45,7 +44,7 @@ type failureInfo struct {
 
 func newLoginLimiter() *loginLimiter {
 	return &loginLimiter{failures: map[string]*failureInfo{},
-		limits: map[string]int{"user": 10, "ip": 30, "name": 100, "signup": 10},
+		limits: map[string]int{"user": 10, "ip": 30, "name": 100},
 		window: 15 * time.Minute, lockout: 15 * time.Minute}
 }
 

@@ -64,7 +64,7 @@ func TestSilentProviderFailsTheRunAndFreesTheSlot(t *testing.T) {
 	}
 	// The only slot is free again: a chat on a healthy model answers.
 	good, _ := fakeLLM(t, 0)
-	pid, _ := f.st.CreateProvider(nil, "good", good.URL, "k")
+	pid, _ := f.st.CreateProvider("good", good.URL, "k")
 	f.st.CreateModel(pid, "good-model", 100000, 0, 0, false)
 	models, _ := f.st.ListModels(pid)
 	tid2, _ := f.st.CreateThread(f.owner, models[0].ID)

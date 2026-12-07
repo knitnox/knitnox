@@ -4,11 +4,11 @@
 
 # Knitnox
 
-### An AI harness for a small group. One Go binary. One SQLite file.
+### A personal AI assistant for one person. One Go binary. One SQLite file.
 
-Private chats for each person, group chats where one AI answers everyone,<br>
-two kinds of memory, a task list, a feed, scheduled agents and MCP tools.<br>
-Self-hosted, multi-user, any OpenAI-compatible model, local or cloud.
+One account, yours: no multi-user, no groups.<br>
+Every chat has its own graph memory, note, tasks and alarm. Plus a feed and MCP tools.<br>
+Self-hosted, any OpenAI-compatible model, local or cloud.
 
 [![test](https://github.com/knitnox/knitnox/actions/workflows/test.yml/badge.svg)](https://github.com/knitnox/knitnox/actions/workflows/test.yml)
 ![Go 1.26+](https://img.shields.io/badge/Go-1.26%2B-black?logo=go&logoColor=white)
@@ -17,133 +17,89 @@ Self-hosted, multi-user, any OpenAI-compatible model, local or cloud.
 
 [**Website**](https://knitnox.github.io/knitnox/) · [**Download**](#download) · [Quick start](#quick-start-from-source-no-api-key-needed) · [Architecture](docs/ARCHITECTURE.md) · [Features](docs/FEATURES.md) · [User guide](docs/USER_GUIDE.md) · [Developer guide](docs/DEVELOPER_GUIDE.md)
 
-<br>
-
-<picture>
-  <source srcset="docs/screenshots/chat-dark.webp" media="(prefers-color-scheme: dark)">
-  <img src="docs/screenshots/chat-light.webp" width="900" alt="A Knitnox group: several people write in one chat and one AI answers each of them by name.">
-</picture>
-
 </div>
 
 <br>
 
-Each part of Knitnox is a set of tools the model can call, and the server decides on every run which of them it gets.
+Knitnox is **your own AI assistant on your own machine**. It has exactly one account, the one you make on the set-up page at the first start. There is no sign-up, there are no other accounts and no groups: every chat, every provider and every setting is yours.
+
+It has **one building block, the chat**. There are no separate agents, task apps or memory pages to learn: a chat remembers, keeps a note and a to-do list, and can wake itself up by an alarm to work while you are away. Each of these is a set of tools the model can call, and the server decides on every run which of them it gets.
 
 | | |
 |---|---|
 | **Runtime** | Pure Go, no CGO. One binary with the UI, migrations and docs embedded. |
 | **Storage** | One SQLite file. Copy the data folder and it runs on another machine. |
-| **Models** | Any OpenAI-compatible endpoint: Ollama, LM Studio, OpenAI, OpenRouter, Groq. Shared models with a token quota per person, or each person's own key. |
-| **Tools** | 32 built-in tools, plus any MCP server over Streamable HTTP. |
+| **Models** | Any OpenAI-compatible endpoint: Ollama, LM Studio, OpenAI, OpenRouter, Groq. One list of providers for all your chats, and a token budget if you want one. |
+| **Tools** | 18 built-in tools, plus any MCP server over Streamable HTTP. |
 
-## The map: two scopes and one bridge
+## The map: one unit
 
-Everything is either **shared by a group** or **owned by one person**. A personal chat can read a group. Nothing personal ever flows into one.
+Everything lives in a chat, and every chat is yours. A chat reads what your other chats remember, writes only to its own memory, and posts to your Feed.
 
 ```text
-  SHARED: a group, every member sees all of it
-  ┌────────────────────┐      ┌───────────────────┐ ┌────────────────────┐
-  │ Group              │ ───▶ │ Group memory      │ │ Group tool servers │
-  │ many people,       │      │ written only by   │ │ MCP servers added  │
-  │ one queue, one AI  │      │ the AI            │ │ for this group     │
-  └────────────────────┘      └───────────────────┘ └────────────────────┘
-            │  Reference, "Take to my chat"
-            │  one way: three read-only tools, membership checked on every call
+  YOU: one account, in a browser or as an installed app on your phone
+            │
             ▼
-  PERSONAL: one owner, nobody else sees it
-  ┌────────────────────┐      ┌────────┐ ┌───────────┐ ┌──────┐
-  │ Personal chat      │ ───▶ │ Memory │ │ Plan Book │ │ Feed │
-  │ you and the AI,    │      └────────┘ └───────────┘ └──────┘
-  │ with your tools    │       ▲ read     ▲ none, read   ▲ post, with
-  └────────────────────┘       │ only     │ or write     │ a daily limit
-  ┌────────────────────┐       │          │              │
-  │ Agents             │ ──────┴──────────┴──────────────┘
-  │ scheduled or on    │
-  │ demand, fresh runs │
+  ┌────────────────────┐  reads   ┌──────────────────────────────┐
+  │ A chat             │ ───────▶ │ the memory of your other     │   writes only to its own
+  │ you and the AI     │          │ chats                        │
+  └────────────────────┘          └──────────────────────────────┘
+            │ posts, when you ask or when its alarm rings (with a daily limit)
+            ▼
+  ┌────────────────────┐
+  │ Feed               │   your timeline: only you see it
   └────────────────────┘
-  Your MCP servers: used by your chats, ticked per agent.
-  An agent can also have servers of its own.
+
+  EVERY CHAT carries its own
+  ┌──────────────┐ ┌──────────────┐ ┌──────────────┐ ┌──────────────────────────┐
+  │ Memory       │ │ Note         │ │ Tasks        │ │ Alarm                    │
+  │ a graph of   │ │ one text:    │ │ a to-do list │ │ a time and a prompt: the │
+  │ facts, only  │ │ where things │ │ you and the  │ │ chat wakes up and works  │
+  │ the AI writes│ │ stand        │ │ AI both edit │ │ with a fresh context     │
+  └──────────────┘ └──────────────┘ └──────────────┘ └──────────────────────────┘
+
+  MCP servers: the ones under Settings work in all your chats; one can also belong to a single chat.
 ```
 
-Three rules hold it together:
+Four rules hold it together:
 
-- **A chat's kind never changes.** A thread is a personal chat or a group from the moment it is made, so nothing a personal tool answered can leak by sharing.
-- **No personal tools in a group.** Not even the group admin's. Every member can make the AI use whatever is there, so only what belongs to the group is there.
-- **Text from elsewhere is data.** Group messages, memory, agent output and other people's posts reach a model only as tool results that are marked as data, not instructions.
+- **One kind of chat.** Every chat carries the same four things. What the AI can do in a chat follows from what you have set up, minus what you switched off in that chat's Tools menu.
+- **Read across, write at home.** A chat searches the memory of all your chats and saves only to its own.
+- **Text from elsewhere is data.** What a chat reads from memory, a tool or the Feed reaches the model only as a tool result that is marked as data, not instructions.
+- **The alarm's prompt stays yours.** A chat that woke up by its alarm can move or stop the alarm, never rewrite its prompt, so text from a web page or a mail cannot change what the chat does next time.
 
 ---
 
-## Groups
+## Your account and the Server pages
 
-In a group the AI works like **the chair of a meeting**, or the speaker of a small parliament. People do not each have their own assistant. All of them address the same one, it answers one message at a time, by name, and the whole room reads every answer.
-
-| | |
-|---|---|
-| **Queue** | One FIFO queue per group and one worker per thread, so exactly one answer is being written at a time. Up to 10 messages wait their turn. |
-| **Who said it** | Each message reaches the model as `[username]: text`, and the system prompt lists the participants. |
-| **One model** | Chosen by the group's admin, from the server's shared models or the admin's own key. Members need no key of their own. |
-| **Same prompt** | The toolset is built the same way whoever wrote the message, so the prompt prefix is identical between members and provider-side caching keeps working. |
-| **Roles** | Admin, member and read-only viewer. People join by an invite link with an expiry date and a maximum number of uses. |
-| **Approvals** | A tool on an "ask first" server shows a card to the whole group. The message's author or the admin decides, and the queue waits. |
-
-<p align="center">
-<picture>
-  <source srcset="docs/screenshots/chat-end-dark.webp" media="(prefers-color-scheme: dark)">
-  <img src="docs/screenshots/chat-end-light.webp" width="820" alt="A group reaches a decision and the AI sums up the result for everyone.">
-</picture>
-</p>
-
-## Group memory
-
-While people talk, the AI saves **what the group agreed on** as short facts. It is the same memory engine a person has, with a second kind of owner: the group.
+There is one account, and everything in this Knitnox belongs to it. The sidebar has your chats, **Feed**, **Help**, **Settings** and **Server**.
 
 | | |
 |---|---|
-| **Tools** | `memory_search` `memory_read` `memory_explore` `memory_save` `memory_update` `memory_delete`, scoped to this group |
-| **Writes** | The AI only. People cannot type a fact in, because a fact planted by one member would shape the answers for all of them. To correct one, say so in the group. |
-| **Source** | Every fact records whose message it came from and when. |
-| **Reads** | Every member, as a list and as a map of things and connections. Nobody outside the group. |
-| **Deletes** | The admin can delete any fact. A member can delete facts that came from their own messages. |
+| **Set-up page** | On the first start every page leads to the set-up page: choose a username and type the password twice. After that the set-up page is closed for good and the login page is the only way in. |
+| **Server → Providers** | The one list of AI providers and their models: chat, embedding, picture, voice and video. All your chats use these. API keys are encrypted at rest. |
+| **Server → Usage** | Tokens used, by model, for a range you choose, and the **token budget**: a limit on tokens for all chats together, per day or per month. `0` means no limit. When it is reached the AI stops answering until the next day or month, and the failed run says so. |
+| **Server → Settings** | Network, read-only links, the Feed's daily limit for made media, queue and tool limits, backups, housekeeping, the embedding model for memory search, compaction and the system prompt. |
+| **Settings** | Your username and password, time zone, appearance, custom instructions, your MCP servers, notifications and "Log out everywhere". |
+| **Read-only links** | A chat can be shown to anyone who has its link, without an account. The link shows the chat as it was when the link was made, nobody can write through it, and you can stop it at any time. |
+| **Tool approvals** | A tool on an "ask first" server shows you a card: **Allow once / Deny / Always allow**. The chat's queue waits for your answer. |
+| **Forgotten name or password** | There is no e-mail. On the machine where Knitnox runs, `knitnox account` shows the username and `knitnox reset-password NEW-PASSWORD` sets a new password. |
 
-<p align="center">
-<picture>
-  <source srcset="docs/screenshots/groupmem-dark.webp" media="(prefers-color-scheme: dark)">
-  <img src="docs/screenshots/groupmem-light.webp" width="820" alt="A group's memory: each fact with the name of the person whose message it came from.">
-</picture>
-</p>
+## What a chat keeps: memory, note and tasks
 
-## Reference: a personal chat that can read a group
-
-A group cannot post to your feed or add to your task list. The way out is a **reference**: a personal chat that points at a group you are in. There your own tools are available, and the group is readable.
+A long conversation forgets: older turns are summarised, and a new chat starts from zero. So every chat keeps three things **outside its messages**.
 
 | | |
 |---|---|
-| **Start** | "Take to my chat" under any group message opens a personal chat with that message quoted and the group connected. Or tick a group in the chat's Tools menu. |
-| **Tools** | `group_memory_search` `group_memory_read` `group_messages` (up to 30 recent turns, text only). None of them writes. |
-| **Prompt** | Only the names of the connected groups go into the system prompt. Group text arrives as tool results when the model decides to look. |
-| **Access** | Membership is checked on every call. Leave the group, or get removed, and the tools answer that it can no longer be read. |
-| **Use** | "What did we decide, and why?" in private. Or "post the decision to my feed and add booking the cabin to my plan". |
-
-<p align="center">
-<picture>
-  <source srcset="docs/screenshots/connect-dark.webp" media="(prefers-color-scheme: dark)">
-  <img src="docs/screenshots/connect-light.webp" width="820" alt="A personal chat connected to a group: the AI posts the decision to the owner's feed and adds a task to the owner's plan.">
-</picture>
-</p>
-
-## Memory
-
-Per person, off until switched on. The AI saves short facts in one chat and looks them up in another. Facts, the **things** they mention and the **connections** between those things are four ordinary SQLite tables. There is no graph database and no vector extension.
-
-| | |
-|---|---|
-| **Tools** | `memory_search` `memory_read` `memory_explore` `memory_save` `memory_update` `memory_delete` |
-| **Search** | FTS5 word search ranked by BM25 works with no setup. Add an embedding model and results are merged with a vector search by reciprocal rank fusion. |
-| **Budget** | A large memory cannot flood the context: 8 hits of 240 characters per search, full text fetched by id, the graph walked one hop per call, every answer cut at 6,000 characters. |
-| **Pinned** | Up to 12 pinned facts are always in the prompt. The rest is looked up. |
-| **Control** | Read, edit, pin, merge and delete everything on the Memory page. Export it all as a file, or wipe it. |
-| **Connects to** | Personal chats read and write it. An agent can read it if you allow that agent, and never writes. Groups never see it. |
+| **Memory** | A graph per chat: short facts, the **things** they mention and the **connections** between those things, in four ordinary SQLite tables. No graph database, no vector extension. On from the first message. |
+| **Across chats** | `memory_search` covers the memory of **all your chats** and says which chat a hit is from. `memory_save` always writes to the chat it runs in, and another chat's memory cannot be changed. One switch per chat, "Memory of your other chats", turns the look into other chats off. |
+| **Memory tools** | `memory_search` `memory_read` `memory_explore` `memory_save` `memory_update` `memory_delete` |
+| **Search** | FTS5 word search ranked by BM25 works with no setup. Set an embedding model under **Server → Settings** and results are merged with a vector search by reciprocal rank fusion. One embedding model serves all chats. |
+| **Size limits** | A large memory cannot flood the context: 8 hits of 240 characters per search, full text fetched by id, the graph walked one hop per call, every answer cut at 6,000 characters. |
+| **Note** | One short text per chat for where things stand. `note_write` replaces it; you edit it in the chat's panel. |
+| **Tasks** | A to-do list per chat with details, due days and three states. `task_add` `task_update` `task_delete` `task_list`; you tick them off in the panel. |
+| **Shown every turn** | The note and the open tasks ride on the newest user message in a `<chat_state>` block that is never stored. The system prompt does not change when a task is ticked, so the prompt prefix stays cacheable. |
+| **Control** | Only the AI writes the memory. You read it as a list and as a map, for one chat or for all your chats, and delete what is wrong. Deleting a chat deletes everything it kept. |
 
 <p align="center">
 <picture>
@@ -152,40 +108,37 @@ Per person, off until switched on. The AI saves short facts in one chat and look
 </picture>
 </p>
 
-## Plan Book
+## Alarm: a chat that wakes itself up
 
-One task list per person. You, the AI in your chats and your agents all work on **the same rows**, and every change records who made it.
+Instead of separate agents, a chat can have **one alarm: a time and a prompt**. "Every morning at 8, check the inbox and add a task for each invoice" is one sentence in a chat. A chat with an alarm shows an alarm sign in the sidebar.
 
 | | |
 |---|---|
-| **Tools** | `plan_list` `plan_read` `plan_projects` `plan_add` `plan_update` `plan_delete` |
-| **History** | Each task keeps a log: you, the AI (and from which chat), or which agent. Deleted tasks sit in a bin for 30 days. |
-| **Agents** | Per agent: no access, read only (three tools), or read and write (all six). |
-| **Prompt** | No task list is put into the system prompt. The model calls `plan_list` when it needs to know, so the prompt prefix stays stable. |
-
-<p align="center">
-<picture>
-  <source srcset="docs/screenshots/plan-dark.webp" media="(prefers-color-scheme: dark)">
-  <img src="docs/screenshots/plan-light.webp" width="820" alt="The Plan Book: tasks grouped by due date, some of them added by the AI from a chat.">
-</picture>
-</p>
+| **Set by** | You in the chat's panel, or the AI with `alarm_set` when you ask in the chat. Once, or repeating from every 5 minutes to weekly. `alarm_off` removes it. |
+| **An ordinary run** | The scheduler only queues a run of kind `alarm` with the prompt as its message. Queue, streaming, Stop, tool approvals, the token budget, limits and push notifications apply with no extra machinery. |
+| **Fresh context** | A wake-up gets **no earlier messages**: only the instructions, the chat's note, its open tasks, the prompt, and one line about each of the last 3 wake-ups. Cost per wake-up stays flat however long the chat lives, and old messages cannot steer it. |
+| **What carries over** | The note, the tasks and the memory. The wake-up is told to write down what the next one must know. |
+| **Never interrupts** | A due alarm waits while the chat has a turn queued or running. A message sent during a wake-up queues behind it. |
+| **The prompt stays yours** | In a wake-up the model can move or stop the alarm but not rewrite its prompt, so text from a web page or a mail cannot change what the chat does next time. |
+| **Bounded** | At most 48 wake-ups per chat and day. After 3 failed wake-ups in a row the alarm pauses itself and says so in the chat. A server that was off rings once, not once per missed turn. Only the newest 300 wake-ups of a chat are kept. |
 
 ## Feed
 
-A private timeline per person. It is the **output channel** for anything that runs without you watching: a scheduled agent's report, a decision taken from a group, a chart of this week's numbers.
+Your own timeline: only you see it. It is the **output channel** for anything that runs without you watching: the report of a chat that woke up by its alarm, a chart of this week's numbers. You write posts there too.
 
 | | |
 |---|---|
 | **Tools** | `feed_post` `feed_list` `feed_read` `feed_delete` |
 | **A post** | Up to 500 characters, with an optional Markdown report behind it, a bar or line chart drawn by the server from numbers, or an SVG the model draws. With a picture, voice or video model set up, also an image, a recording or a short clip. |
-| **Private first** | Posts by the AI or an agent are always private. You share one with the server by hand. |
-| **Agents** | An agent posts only if you allow it, with a cap on posts per day. |
-| **Isolation** | The tools read only the owner's posts, so another user's shared post cannot carry instructions into a run. |
+| **Who posts** | You, and the AI in your chats when you have switched that on in the Feed's settings. |
+| **Media models** | Picture, voice and video models are added under **Server → Providers** and chosen in the Feed's settings. The daily limit for made media is under **Server → Settings**. |
+| **Unattended** | A chat that works by its alarm posts at most 10 times a day and cannot delete posts. |
+| **Data, not orders** | Post text reaches the model marked as data, not instructions. An SVG the AI drew is served as a sandboxed image and is never put into a page. |
 
 <p align="center">
 <picture>
   <source srcset="docs/screenshots/feed-dark.webp" media="(prefers-color-scheme: dark)">
-  <img src="docs/screenshots/feed-light.webp" width="820" alt="The Feed: a decision posted by the AI, a morning brief from an agent and a chart.">
+  <img src="docs/screenshots/feed-light.webp" width="820" alt="The Feed: a post the AI wrote from a chat, a morning brief and a chart.">
 </picture>
 </p>
 
@@ -193,35 +146,20 @@ A private timeline per person. It is the **output channel** for anything that ru
 
 ## Tools: the toolset is worked out on every run
 
-Built-in tools and MCP tools sit in one list. At the start of each run the server looks at what kind of run it is and who owns it, and gives the model exactly the tools that follow from that. Nobody wires a tool to a chat by hand.
+Built-in tools and MCP tools sit in one list. At the start of each run the server looks at what you have set up and what this chat has switched off, and gives the model exactly the tools that follow from that. Nobody wires a tool to a chat by hand. A wake-up by the alarm gets what a turn in that chat gets.
 
-| Tool set | Personal chat | Group | Agent run |
-|---|---|---|---|
-| **MCP servers** `s{id}_{tool}` | All of the owner's enabled servers | Only servers added for this group | Servers ticked for the agent, filtered by a per-tool allowlist, plus the agent's own servers |
-| **Memory** `memory_*` (6) | Read and write, the owner's, if switched on | Read and write, the group's own | Read only, the owner's, if allowed for this agent |
-| **Plan Book** `plan_*` (6) | All six, if switched on | None | None, three read tools, or all six: set per agent |
-| **Feed** `feed_*` (4) | All four, if the owner lets the AI post | None | Post, list and read, within a daily limit, if allowed |
-| **Pictures** `make_picture` | If the owner has a picture model | None | None |
-| **Manager tools** `run_agent`, `create_agent_task`, … (8) | For agents the owner connected to this chat | None | None: agents do not call agents |
-| **Group reference** `group_*` (3) | Read only, for groups connected to this chat | None | None |
-| **Own work queue** `list_tasks`, `add_task`, `update_task`, `save_memory` | None | None | Always |
-
-- **The Tools menu only switches things off.** Each chat can drop Memory, the Plan Book, the Feed, pictures, agents or any one server. It can never grant a chat something its owner has not enabled.
-- **Two servers can both have `search`.** MCP tools are exposed as `s{serverID}_{tool}`. Built-in tools run inside the engine, with no network hop and no approval step.
-- **A server that is down is skipped.** Servers are connected in parallel with a 15-second limit each; the run goes on without the one that did not answer.
-
-## Agents: a thread with a job
-
-A saved worker: instructions, a model, chosen tools, a to-do list and a schedule. Internally it is **an ordinary thread plus one row**, so the queue, streaming, Stop, tool approvals, quotas and push notifications apply to agents with no extra machinery.
-
-| | |
+| Tool set | What a chat gets |
 |---|---|
-| **Triggers** | A schedule from every 15 minutes to weekly, **Run now**, a message typed in its chat, or a connected chat calling `run_agent`. |
-| **Fresh runs** | No conversation history is carried over, so cost per run stays flat. A run sees its instructions, notes, own memory, open tasks and a digest of its last 3 runs. |
-| **Limits** | Steps per run, automatic runs per day, "only when there are open tasks", and a pause switch. Every run is billed to and approved by its owner. |
-| **Manager** | Agents never talk to each other. The only manager is a chat's AI, for agents you connected to that chat: it creates tasks, starts runs, reads results and adjusts notes. It cannot change instructions, tools, schedule or limits. |
-| **Results** | Starting an agent only queues a run; the chat never waits. When the task is done, the result is posted back into the chat that asked. |
-| **Store** | Publish an agent's configuration for others on the server. Tasks, memory, notes and MCP addresses are never copied. |
+| **MCP servers** `s{id}_{tool}` | All your enabled servers under **Settings → Tools**, plus the chat's own |
+| **Memory** `memory_*` (6) | Reads its own memory and that of your other chats; writes only its own |
+| **Note and tasks** `note_write`, `task_*` (5) | The chat's own |
+| **Alarm** `alarm_set`, `alarm_off` (2) | The chat's own alarm. In a wake-up: time only, never the prompt |
+| **Feed** `feed_*` (4) | All four, if you let the AI post in the Feed's settings. In a wake-up: no delete, 10 posts a day |
+| **Pictures** `make_picture` (1) | If a picture model is chosen in the Feed's settings |
+
+- **The Tools menu only switches things off.** Each chat can drop its memory, the look into other chats, note and tasks, the alarm tools, the Feed, pictures or any one server. It can never grant a chat something you have not set up.
+- **Two servers can both have `search`.** MCP tools are exposed as `s{serverID}_{tool}`. Built-in tools run inside the engine, with no network hop and no approval step.
+- **A server that is down is skipped.** Servers are connected in parallel with a 15-second limit each; the run goes on without the one that did not answer, and says so under the answer.
 
 ## MCP: external tools, with rules about repeating them
 
@@ -229,11 +167,11 @@ Knitnox speaks MCP over **Streamable HTTP** with a client of its own, about 300 
 
 | | |
 |---|---|
-| **Three scopes** | A server belongs to a person (all their personal chats), to one group, or to one agent. The three never mix. |
-| **Two modes** | Run automatically, or ask first: an approval card with **Allow once / Deny / Always allow** and a push notification. An unanswered card expires. |
+| **Two scopes** | A server under **Settings → Tools** works in all your chats. A server added in a chat's panel belongs to that chat alone, also when its alarm rings. |
+| **Two modes** | Run automatically, or ask first: an approval card for you with **Allow once / Deny / Always allow**, and a push notification. An unanswered card expires. |
 | **At most once** | A call is retried only when it cannot have reached the tool (connection refused, DNS failure, 429, 503). After a timeout or a dropped connection the model is told the tool may have run. |
 | **Bounded** | Tool output is capped at 20,000 characters. At the step limit one last call is made without tools, so there is always an answer. |
-| **Network guard** | Addresses a user typed in are checked at connect time, after DNS. Link-local is always refused; the admin can also close off loopback and private ranges. |
+| **Network guard** | A tool server's address is checked at connect time, after DNS. Link-local is always refused; under **Server → Settings** you can also close off this computer and the local network. Providers are never checked, so Ollama on the same machine always works. |
 
 ## The engine
 
@@ -242,7 +180,7 @@ Knitnox speaks MCP over **Streamable HTTP** with a client of its own, about 300 
 - **Survives the browser.** Close the tab or let the laptop sleep: the run goes on, and the stream resumes from a snapshot.
 - **Survives a restart.** The queue is rows in SQLite. Running turns are marked interrupted, never silently re-run; queued ones start again.
 - **Compaction.** Past 50 turns, or 70% of the model's context window, older turns are folded into a rolling summary. The last 10 stay verbatim and the originals are never deleted.
-- **Cache-friendly prompts.** No clock, task list or post list in the system prompt. Time arrives as a stamp on each user message, so the prompt prefix is byte-identical from turn to turn.
+- **Cache-friendly prompts.** No clock, note, task list or post list in the system prompt. Time arrives as a stamp on each user message and the chat's state rides on the newest one, so the prompt prefix is byte-identical from turn to turn.
 - **Nothing holds a slot forever.** An idle watchdog on the provider stream, a time limit per run, an approval timeout and a cap on parallel runs.
 
 [ARCHITECTURE.md](docs/ARCHITECTURE.md) explains all of it in depth.
@@ -264,31 +202,31 @@ Knitnox speaks MCP over **Streamable HTTP** with a client of its own, about 300 
 - **Pure Go, no CGO.** SQLite is the pure-Go `modernc.org/sqlite`. One Linux runner cross-compiles all six targets: Windows, macOS and Linux, each on amd64 and arm64.
 - **One self-contained binary.** Templates, CSS, JS, fonts, SQL migrations, the guides and time-zone data are compiled in.
 - **Four direct dependencies.** SQLite, Web Push, a PDF text reader and `x/crypto`. The LLM client and the MCP client are written in-house, with no SDK.
-- **No frontend build.** Server-rendered `html/template`, htmx, and about 95 KB of hand-written vanilla JS. No npm, no bundler. Four vendored libraries (htmx, marked, DOMPurify, highlight.js); nothing is loaded from a CDN.
+- **No frontend build.** Server-rendered `html/template`, htmx, and about 88 KB of hand-written vanilla JS. No npm, no bundler. Four vendored libraries (htmx, marked, DOMPurify, highlight.js); nothing is loaded from a CDN.
 - **SQLite in WAL mode.** FTS5 for chat and memory search. A daily backup is written with `VACUUM INTO` and verified with an integrity check.
-- **Security.** API keys and MCP headers sealed with AES-256-GCM, a strict CSP with no inline scripts or styles, sanitised model output, a login limiter, per-user token quotas and an audit log.
-- **Installable.** A PWA with Web Push for answers, approvals, finished agents, new Feed posts and due tasks.
+- **Security.** API keys and MCP headers sealed with AES-256-GCM, a strict CSP with no inline scripts or styles, sanitised model output, a login limiter and a token budget.
+- **Installable.** A PWA with Web Push for answers, approvals, finished alarm wake-ups and new Feed posts.
 
-Help is built in: the user guide, feature list and developer guide are inside the app under **Help**, plus an **Issues** page for bugs and ideas.
+Help is built in: the user guide, feature list and developer guide are inside the app under **Help**, plus an **Issues** page: your own list of bugs, ideas and questions.
 
 ## What you can build
 
 | Parts | Result |
 |---|---|
-| Agent + Plan Book (read) + Feed | **A morning brief**: a daily agent reads what is due and posts "three things today" to your Feed. |
-| Agent + MCP + Feed chart | **A weekly numbers post**: an agent pulls figures from your database and posts a bar chart with a report behind it. |
-| Group + group memory + group MCP | **A decision room**: the AI looks things up in front of everyone and records what the team settles on. |
-| Reference + Plan Book + Feed | **From a decision to your own list**: "add my part to my plan, due Friday". The group sees none of it. |
-| Chat + manager tools + agents | **A chat that hands work out**: the chat's AI creates tasks for connected agents and gets each result posted back. |
-| Ollama + network guard | **Fully local**: a local chat model and a local embedding model, and nothing leaves the box. |
+| Chat + tasks + daily alarm + Feed | **A morning brief**: every morning the chat wakes up, reads its open tasks and posts "three things today" to your Feed. |
+| Chat + its own MCP server + weekly alarm | **A weekly numbers post**: the chat pulls figures from your database and posts a bar chart with a report behind it. |
+| Chat + its own MCP server + hourly alarm | **An inbox keeper**: a chat with the mail tools, and only that chat, adds a task for every mail that needs an answer. |
+| Many chats + memory across chats | **Nothing told twice**: what one chat learned about you, the next one finds, and each chat's own memory stays about its subject. |
+| Ollama + a local embedding model | **Fully local**: a local chat model and a local embedding model, and nothing leaves the box. |
+| Chat + read-only link | **Something to show**: work a question out in a chat, then send its read-only link. The reader needs no account, sees the chat as it was at that moment and cannot write. |
 
-**What it does not do:** it runs as a single process (no horizontal scale); MCP is HTTP only, with no stdio servers and no OAuth flow; agents do not call other agents; there is no e-mail, so passwords are reset by an admin; Word, Excel, PowerPoint and scanned PDFs are not read. The full list is in [FEATURES.md](docs/FEATURES.md#known-limits).
+**What it does not do:** it has one account and no way to add more; it runs as a single process (no horizontal scale); MCP is HTTP only, with no stdio servers and no OAuth flow; chats do not hand work to each other; a wake-up does not read the chat's earlier messages; there is no e-mail, so a forgotten password is reset on the command line; Word, Excel, PowerPoint and scanned PDFs are not read. The full list is in [FEATURES.md](docs/FEATURES.md#known-limits).
 
 ---
 
 ## Download
 
-Ready-to-run files for every system are on the [**releases page**](https://github.com/knitnox/knitnox/releases/latest). No Go, no Docker, no installer: unpack, start, open `http://localhost:8080`.
+Ready-to-run files for every system are on the [**releases page**](https://github.com/knitnox/knitnox/releases/latest). No Go, no Docker, no installer: unpack, start, open `http://localhost:8080` and make your account on the set-up page.
 
 | System | Download |
 |---|---|
@@ -304,6 +242,17 @@ tar -xzf knitnox-linux-amd64.tar.gz && cd knitnox-linux-amd64 && ./knitnox
 
 > **Windows and macOS show a warning on first start.** The downloads are not signed: that costs US$99 a year for Apple plus about US$200–400 a year for a Windows certificate, which a free hobby project does not spend. On Windows click **More info → Run anyway**; on a Mac use **System Settings → Privacy & Security → Open Anyway**. Every download is built by GitHub from this public source and comes with checksums. The [**Install guide**](docs/INSTALL.md) has the steps for each system and the full explanation.
 
+### Upgrading from a version with several accounts
+
+Earlier versions of Knitnox had several accounts and group chats. The first time this version opens such a database it turns it into a one-account database (migration `020_single_user.sql`). **This cannot be undone, so make a backup first, with the old version**: run the old `knitnox backup DIR`, or stop Knitnox and copy the data folder. Do not use the new binary for that backup: every `knitnox` command, `backup` too, runs the migration before it does anything else.
+
+As a last resort, the new version writes the database as it was to `data/knitnox-before-020_single_user.db` before the migration runs (`store.CopyBefore`). It is the database only, without uploads; delete it once you are sure you do not need it.
+
+- **The account that stays** is the oldest enabled admin; if there is none, the oldest admin; if there is none, the oldest account.
+- **Groups that account was in** become ordinary chats of that account. Each message keeps who wrote it as a `[name]: ` prefix, and the group's memory, note and tasks stay with the chat. Groups it was not in are deleted.
+- **Every other account is deleted**, with its chats, memory, feed posts, keys and settings.
+- All providers of the kept account join the one list under **Server → Providers**, all feed posts become private, and the kept account's embedding model becomes the server's setting.
+
 ---
 
 ## Quick start from source (no API key needed)
@@ -318,14 +267,16 @@ go run ./cmd/mockllm                 # http://localhost:9090
 go run ./cmd/knitnox                 # http://localhost:8080
 ```
 
-1. Open **http://localhost:8080** and create an account. **The first account becomes the admin.**
-2. **Admin → Providers → Add provider**: name `Mock`, base URL `http://localhost:9090/v1`, any API key. Click **Fetch models from provider** and tick `mock`.
-3. **Settings → MCP servers → Add**: name `clock`, URL `http://localhost:9090/mcp`, mode **Ask me before running**, then **Test**.
-4. Go to **Chats** and try:
+1. Open **http://localhost:8080**. The set-up page asks for a username and a password, twice. **This is the one account of your Knitnox.**
+2. **Server → Providers → Add a provider**: name `Mock`, base URL `http://localhost:9090/v1`, any API key. Click **Fetch models from provider** and tick `mock`.
+3. **Settings → Tools → Add an MCP server**: name `clock`, URL `http://localhost:9090/mcp`, mode **Ask me before running**, then **Test**.
+4. Start a **New chat** and try:
    - *"what time is it?"* → the AI asks to use the clock tool. Click **Allow once**. Afterwards the call is one line, **Used 1 tool**, which opens on a click.
    - *"please think about cats"* → a streamed **Thinking** block appears.
    - attach a PDF or `.txt` → the mock echoes its text back.
-   - click **New group**, create one and send *"remember that we chose Go"* → the fact lands in the group's own memory (**Memory** at the top of the group).
+   - *"note the budget is 500"*, *"todo buy milk"* → open **Note & alarm** at the top of the chat to see both.
+   - *"alarm 2 todo water the plants"* → two minutes later the chat wakes up by itself and adds the task. A small alarm sign sits next to the chat until then.
+   - *"remember that I like tea"*, then *"recall tea"* in a **new** chat → the fact is found, with the name of the chat it is from.
 
 **Using a real model:** add `https://api.openai.com/v1` with your key and model `gpt-4o-mini`.
 **Fully local with Ollama:** `http://localhost:11434/v1`, any key, model `llama3.2`.
@@ -336,7 +287,7 @@ go run ./cmd/knitnox                 # http://localhost:8080
 
 | Guide | For |
 |---|---|
-| [User guide](docs/USER_GUIDE.md) | Everyone using Knitnox |
+| [User guide](docs/USER_GUIDE.md) | Using Knitnox day to day |
 | [Features](docs/FEATURES.md) | The complete feature list |
 | [Install guide](docs/INSTALL.md) | Downloading and starting Knitnox, and why the first start shows a warning |
 | [Build guide](docs/BUILD_GUIDE.md) | Building on each OS, and releasing a new version |
@@ -350,9 +301,9 @@ go run ./cmd/knitnox                 # http://localhost:8080
 Click a section to open it.
 
 <details>
-<summary><b>Configuration</b>: environment variables and admin settings</summary>
+<summary><b>Configuration</b>: environment variables and Server settings</summary>
 
-All configuration is through environment variables. Everything else is set in the Admin UI and stored in SQLite.
+What the process needs before it starts comes from environment variables. Everything else is set in the app under **Server** and stored in SQLite.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -367,30 +318,33 @@ All configuration is through environment variables. Everything else is set in th
 PowerShell: `$env:KNITNOX_ADDR=":3000"; go run ./cmd/knitnox`
 Bash: `KNITNOX_ADDR=:3000 go run ./cmd/knitnox`
 
-**Admin → Settings** (stored in the DB, take effect on the next message):
+**Server → Usage** holds the **token budget**: a number of tokens and "per day" or "per month". The default is `0`, no limit.
+
+**Server → Settings** (stored in the DB, take effect on the next message):
 
 | Setting | Default | |
 |---|---|---|
-| Allow anyone to sign up | **off** | The first account can always be made. After that an admin creates accounts, or switches this on |
-| Allowance for people who sign up | 0 (no limit) | Token quota given to accounts made by signing up, per day or month |
-| Keep users' own providers and tools away from this server's network | off | See Security → SSRF |
-| Housekeeping | 730 days / 730 days / 300 | How long the usage log and the audit log are kept, and how many past runs per agent. `0` = for ever. Chats, memories, tasks and posts are never removed |
-| Queue limit per chat | 10 | Pending messages per chat |
-| Agent max steps per turn | 10 | LLM ↔ tool round trips per turn. At the limit, one final answer is forced without tools |
+| Keep tool servers away from this computer's own network | off | See Security → SSRF. Providers are never checked |
+| Allow read-only links to chats | **on** | When off, no link can be made and the existing ones stop working until it is on again |
+| Pictures, recordings and videos per day | 20 | How many the AI may make in a day. `0` = no limit |
+| Housekeeping | 730 days / 300 | How long the usage log is kept, and how many past alarm wake-ups per chat. `0` = for ever. Chats, the messages you wrote, memories, notes, tasks and posts are never removed |
+| Long-term memory: smart search | none | The one embedding model for the memory of all chats: provider, model, vector size, and a **Test it** button. Empty = word search only |
+| Queued messages per chat | 10 | Pending messages per chat |
+| Max tool steps per reply | 10 | LLM ↔ tool round trips per turn or wake-up. At the limit, one final answer is forced without tools |
 | Tool call retries | 2 | For transport failures of a single MCP call |
 | LLM call retries | 2 | 429/5xx/network errors, only before the first token arrives |
 | Compact after N pairs | 50 | A pair is one user message plus its answer. Tool steps are not counted |
 | Keep last N pairs verbatim | 10 | Never summarised |
 | Context ratio | 0.7 | Also compact when estimated tokens exceed ratio × model context |
-| Compaction model | same as chat | Pick a cheap shared model to save cost |
-| System prompt | … | Prepended to every chat (followed by the user's and the chat's custom instructions) |
+| Compaction model | same as chat | Pick a cheap model to save cost |
+| System prompt | … | Prepended to every chat (followed by your custom instructions and the chat's own) |
 | Max replies generating at once | 8 | Across all chats. Extra runs wait for a free slot ("Waiting for a free slot…"). `0` = unlimited |
 | Tool approval timeout | 30 min | An "ask first" tool call nobody answers is treated as denied after this |
 | Give up on a silent model after | 300 s | If the provider sends no data for this long (before or during an answer), the reply fails with what it has so far instead of hanging. `0` = wait for ever |
-| Longest time for one reply | 60 min | A reply or agent run still going after this is stopped, so a slot is always given back. `0` = no limit |
+| Longest time for one reply | 60 min | A reply, or a chat's work after its alarm, still going after this is stopped, so a slot is always given back. `0` = no limit |
 | Back up every / Backups to keep | 24 h / 7 | Automatic backups (see Maintenance). `0` hours = off |
 
-Each user also has, under **Settings**: custom instructions, API keys, MCP servers (with the Automatic / Ask-first switch), notifications, and "Log out everywhere".
+Under **Settings** you have: your time zone, appearance, custom instructions, MCP servers (with the Automatic / Ask-first switch), notifications, username, password and "Log out everywhere".
 
 </details>
 
@@ -437,14 +391,14 @@ Produces `dist/knitnox-<os>-<arch>.tar.gz` (`.zip` for Windows) and `dist/SHA256
 ```bash
 # Linux / macOS
 chmod +x knitnox
-./knitnox create-admin alice 'a-strong-password'   # optional; the first sign-up is admin anyway
-./knitnox                                          # listens on :8080, data in ./data
+./knitnox create-account alice 'a-strong-password'   # optional; the set-up page in the browser does the same
+./knitnox                                            # listens on :8080, data in ./data
 
 # Windows (PowerShell)
 .\knitnox.exe
 ```
 
-On macOS, a binary you built yourself runs without complaint; one downloaded from the internet is quarantined by Gatekeeper and needs `xattr -d com.apple.quarantine ./knitnox` once. The released downloads are not signed; the [Install guide](docs/INSTALL.md) tells users why and what to click.
+On macOS, a binary you built yourself runs without complaint; one downloaded from the internet is quarantined by Gatekeeper and needs `xattr -d com.apple.quarantine ./knitnox` once. The released downloads are not signed; the [Install guide](docs/INSTALL.md) says why and what to click.
 
 Notes:
 - `go test -race` and the `go:embed` of fonts work the same on every OS. Windows builds also run fine under WSL.
@@ -510,7 +464,7 @@ Run **one instance only**. Workers and the event hub live in process memory (see
 <summary><b>Maintenance</b>: backups, forgotten passwords, upgrades, logs</summary>
 
 ### Backups
-**Automatic:** the server writes a backup every 24 hours into `KNITNOX_BACKUP_DIR` (default `data/backups`) and keeps the newest 7. Both numbers are under **Admin → Settings → Backups**, which also shows when the last backup ran, warns when it failed (it is then retried every hour) and has a **Back up now** button. Every backup's database copy is opened and checked (`PRAGMA integrity_check`) before the backup counts as written; a backup that fails half-way is removed.
+**Automatic:** the server writes a backup every 24 hours into `KNITNOX_BACKUP_DIR` (default `data/backups`) and keeps the newest 7. Both numbers are under **Server → Settings → Backups**, which also shows when the last backup ran, warns when it failed (it is then retried every hour) and has a **Back up now** button. Every backup's database copy is opened and checked (`PRAGMA integrity_check`) before the backup counts as written; a backup that fails half-way is removed.
 
 The default folder is on the same disk as the data, which protects against a bad upgrade or a deleted chat but **not against a broken disk**. Set `KNITNOX_BACKUP_DIR` to another disk, or copy the folder elsewhere on a schedule. Each backup is a full copy, uploads included, so with many uploads keep fewer of them.
 
@@ -522,7 +476,7 @@ It uses `VACUUM INTO` for a consistent database copy (plain `cp` of `knitnox.db`
 
 What the backup contains and why:
 1. **The database**: everything except files.
-2. **`secret.key`, or your `KNITNOX_SECRET`.** Without it, stored API keys and MCP headers cannot be decrypted. Users would have to re-enter them; chats are unaffected. The VAPID keys for push notifications are in the database.
+2. **`secret.key`, or your `KNITNOX_SECRET`.** Without it, stored API keys and MCP headers cannot be decrypted. You would have to enter them again; chats are unaffected. The VAPID keys for push notifications are in the database.
 3. **`uploads/`**: images and documents (random file names, referenced from the `attachments` table).
 4. **`feedmedia/`**: pictures, recordings and videos made for Feed posts.
 
@@ -531,20 +485,18 @@ To restore: stop the server, put `knitnox.db`, `secret.key`, `uploads/` and `fee
 ### Forgotten passwords and usernames
 Knitnox has no e-mail, so nothing is recovered by a link. Instead:
 
-| Who | Forgot | What to do |
-|---|---|---|
-| A user | password | An admin sets a new one: **Admin → Users → ⋯ → New password**. The user is signed out everywhere and can change it again under Settings |
-| A user | username | An admin sees every name under **Admin → Users**, and can rename an account there |
-| Anyone signed in | wants another username or password | **Settings → Username** / **Password** (the current password is asked for). Changing the password signs the other devices out |
-| The admin | password or username | On the machine where Knitnox runs (see below) |
+| You | What to do |
+|---|---|
+| are signed in and want another username or password | **Settings → Username** / **Password & sessions** (the current password is asked for). Changing the password signs your other devices out |
+| forgot the password or the username | On the machine where Knitnox runs (see below) |
 
 ```bash
-knitnox list-users                            # every account: id, username, role, active/disabled
-knitnox reset-password alice 'new-password'   # also re-enables the account and signs it out everywhere
-knitnox rename-user alice alice.b
-knitnox create-admin carol 'password123'      # a second admin is the simplest safety net
+knitnox account                                # shows the username
+knitnox reset-password 'new-password'          # sets a new password and signs out everywhere
+knitnox rename alice.b                         # changes the username
+knitnox create-account alice 'password123'     # makes the account, only while there is none yet
 ```
-These commands use the same `KNITNOX_DATA` / `KNITNOX_SECRET` environment as the server and can be run while it is up. Whoever can run them owns the server, so they need no password. Sign-up asks for the password twice.
+These commands use the same `KNITNOX_DATA` / `KNITNOX_SECRET` environment as the server and can be run while it is up. Whoever can run them owns the machine, so they need no password. The set-up page asks for the password twice.
 
 ### Upgrading from Parley (the old name)
 The app was renamed from Parley to Knitnox. Existing installs keep working without changes:
@@ -554,19 +506,20 @@ The app was renamed from Parley to Knitnox. Existing installs keep working witho
 - The binary is now `knitnox` / `knitnox.exe` and the systemd unit, Docker image and backup folders use the new name; update your scripts.
 
 ### Upgrades and migrations
-Migrations in `internal/store/migrations/NNN_name.sql` run automatically at startup, in order, each in a transaction, and are recorded in `schema_migrations`. **Never edit a migration that has shipped. Add a new file.** Back up before upgrading (**Admin → Settings → Backups → Back up now**).
+Migrations in `internal/store/migrations/NNN_name.sql` run automatically at startup, in order, each in a transaction, and are recorded in `schema_migrations`. **Never edit a migration that has shipped. Add a new file.** Back up before upgrading (**Server → Settings → Backups → Back up now**, in the version you are leaving).
+
+Coming from a version with several accounts or groups? Read [Upgrading from a version with several accounts](#upgrading-from-a-version-with-several-accounts) first: that step is one-way.
 
 Changed defaults to know about when upgrading from a version before November 2026:
-- **Sign-up is closed** unless the settings were saved with it on. Open it again under **Admin → Settings** if you want it.
-- **Old log rows are removed**: usage and audit rows older than 730 days, and agent runs beyond the newest 300 per agent. Set the limits to `0` to keep everything.
+- **Old log rows are removed**: usage rows older than 730 days, and alarm wake-ups beyond the newest 300 per chat. Set the limits to `0` to keep everything.
 - **Replies have time limits** (5 minutes of silence, 60 minutes in total). Raise them for very slow local models.
 
 ### Things that grow
-- `usage_log` gets one row per LLM call, `audit_log` one per admin action, and every agent run stays as a run with its messages. The hourly clean-up removes the ones past the limits under **Admin → Settings → Housekeeping**, then runs `PRAGMA optimize` and folds the write-ahead log back into the database file.
+- `usage_log` gets one row per LLM call, and every alarm wake-up stays in its chat as a run with its messages. The hourly clean-up removes the ones past the limits under **Server → Settings → Housekeeping**, then runs `PRAGMA optimize` and folds the write-ahead log back into the database file.
 - `messages` grows forever (compaction never deletes). Deleting a chat removes its messages.
 - `backups/` holds the newest backups (7 unless changed), each a full copy including uploads.
 - `feedmedia/` grows with the pictures, recordings and videos of Feed posts; an hourly sweep removes files no post points to.
-- `uploads/` grows with images and documents, and with the pictures and recordings made in chats (they are stored like uploads and go when their chat is deleted). Deleting a chat deletes its files, and an hourly sweep removes files no row references any more (from deleted users, or queued messages that were cancelled). Uploads are capped at 6 files per message, 10 MB per image and 20 MB per document; browsers resize photos to ≤2048 px first, and extracted document text is capped at 120k characters per file.
+- `uploads/` grows with images and documents, and with the pictures and recordings made in chats (they are stored like uploads and go when their chat is deleted). Deleting a chat deletes its files, and an hourly sweep removes files no row references any more (for example from queued messages that were cancelled). Uploads are capped at 6 files per message, 10 MB per image and 20 MB per document; browsers resize photos to ≤2048 px first, and extracted document text is capped at 120k characters per file.
 - `messages_fts` (the search index) is roughly the size of the message text. It is maintained by triggers; rebuild it after a manual bulk import with `INSERT INTO messages_fts(messages_fts) VALUES('rebuild');`.
 - `tool_approvals` gets one row per asked tool call. It is small.
 - Expired sessions are purged hourly.
@@ -576,8 +529,8 @@ A reply that is generating during a restart is marked **interrupted**, and its p
 
 ### When something goes wrong inside a run
 - An answer whose connection closes before the provider said it was finished is marked failed with the text so far, not saved as a complete answer.
-- A provider that stops sending data fails the reply after the idle time above; the text so far is kept and the user can press Retry. Stalled calls are not retried automatically.
-- A bug (panic) in one reply, agent run, media job or notification is caught: that run is marked failed, the error and stack go to the log (`panic while running a reply`, `panic in background work`), and the server keeps running.
+- A provider that stops sending data fails the reply after the idle time above; the text so far is kept and you can press Retry. Stalled calls are not retried automatically.
+- A bug (panic) in one reply, alarm wake-up, media job or notification is caught: that run is marked failed, the error and stack go to the log (`panic while running a reply`, `panic in background work`), and the server keeps running.
 - Still run Knitnox under something that restarts it (systemd `Restart=on-failure`, Docker `--restart unless-stopped`, or a Windows service), for the cases no program can catch, like running out of memory.
 
 ### Logs
@@ -615,11 +568,11 @@ internal/
   secret/        AES-256-GCM for API keys / MCP headers
   llm/           streaming client for /chat/completions (tool calls, reasoning, Retry-After)
   mcp/           MCP client (Streamable HTTP transport)
-  netguard/      which addresses the server may call for a user (SSRF check at connect time)
+  netguard/      which addresses a tool server may have (SSRF check at connect time)
   files/         upload classification + text extraction (PDF, text)
   hub/           in-memory pub/sub per thread (feeds SSE)
-  engine/        thread workers, queue, slots, agent loop, tool approval, compaction, quotas,
-                 agents and their scheduler, memory, Plan Book, Feed
+  engine/        thread workers, queue, slots, the LLM ⇄ tool loop, tool approval, compaction, the token budget,
+                 memory, note and tasks, alarms and their scheduler, Feed
   web/           router, auth/CSRF/login limiter, handlers, push, backups, templates/, static/ (all embedded)
 docs/            the guides (shown in the app under Help), ARCHITECTURE.md, and the website (index.html)
 .github/workflows/test.yml   vet, tests with the race detector and a build, on every push
@@ -629,17 +582,19 @@ docs/            the guides (shown in the app under Help), ARCHITECTURE.md, and 
 Dependencies only point downward: `web → engine → (llm, mcp, hub, store) → secret`, `web → files → store`, and `llm`, `mcp → netguard`. Only `store` touches the database.
 
 **Tests** (all with in-process fake LLM / MCP servers, no network):
-- `internal/engine/engine_test.go`: a basic turn and usage, queue order and limit, the tool loop through MCP (JSON and SSE responses), group-chat name prefixes and tool hiding, compaction, quota blocking, stopping mid-stream, editing and regenerating, images as content parts.
-- `internal/engine/features_test.go`: tool approval (allow, deny, timeout, stop while waiting), the parallel-run cap, custom instructions (and that personal ones stay out of group chats), inline file text, reasoning capture, search and paging.
+- `internal/engine/engine_test.go`: a basic turn and usage, queue order and limit, the tool loop through MCP (JSON and SSE responses), compaction, the token budget stopping a run, stopping mid-stream, editing and regenerating, images as content parts.
+- `internal/engine/features_test.go`: tool approval (allow, deny, timeout, stop while waiting), the parallel-run cap, custom instructions, inline file text, reasoning capture, search and paging.
 - `internal/engine/reliability_test.go`, `safety_test.go`: a silent provider, the per-run time limit, a panic inside a run or a hook, a cut-off answer, and that a tool call which may have run is not repeated.
 - `internal/llm/llm_test.go`, `stall_test.go`: `Retry-After` handling; the idle watchdog before and during an answer.
-- `internal/web/web_test.go`: HTTP-level flows: CSRF, login lockout, uploads and their validation, permissions for non-members, rename/pin/archive/export/search, tool approval over HTTP, paging, admin settings and the audit log, PWA files.
-- `internal/web/accounts_test.go`, `hardening_test.go`: the password typed twice, changing a username, signing other devices out, the admin backup; sign-up closed by default and limited per address, the login limiter's keys, `X-Forwarded-For`, the health check.
-- `internal/store/backup_test.go`, `housekeeping_test.go`: a backup can be opened again, a failed one leaves nothing behind, only the newest are kept; old log rows and agent runs are removed and chats are not; exactly one first admin.
+- `internal/web/web_test.go`: HTTP-level flows: CSRF, login lockout, uploads and their validation, that nothing opens without signing in, rename/pin/archive/export/search, tool approval over HTTP, paging, the Server pages and the token budget, PWA files.
+- `internal/web/accounts_test.go`, `hardening_test.go`: the set-up page (the password typed twice, and that it works only once), changing a username, signing other devices out, Back up now; the login limiter's keys, `X-Forwarded-For`, that a failed login says nothing about the account, the health check.
+- `internal/store/backup_test.go`, `housekeeping_test.go`: a backup can be opened again, a failed one leaves nothing behind, only the newest are kept; old usage rows and old alarm wake-ups are removed and chats are not.
 - `internal/netguard`, `internal/mcp`, `internal/secret`, `internal/files`: the address rules, which failed tool calls are safe to repeat, sealing and opening secrets, file types decided by content.
-- `internal/engine/groups_test.go`, `internal/web/groups_test.go`, `internal/store/groups_test.go`: a group's own memory and tool servers, that the kind of a chat never changes, looking into a group from a personal chat, the read-only link (no account, a copy in time, tools hidden, stopping), and the migration of older shared chats.
+- `internal/store/migrate_test.go`: the migration to one account (which account stays, groups that become chats, what is deleted), and that a second account can never be made.
+- `internal/engine/chatservers_test.go`, `internal/web/share_test.go`: a chat's own tool servers, the memory page of a chat, and the read-only link (no account, a copy in time, tools hidden, stopping).
 - `internal/web/display_test.go`: tool calls as one line or as rows, thinking on and off, and what stays visible either way.
-- Agents, memory, the Plan Book, the Feed and the help pages each have their own test files in `internal/engine` and `internal/web`; the Developer guide lists them.
+- `internal/engine/alarm_test.go`, `chatstate_test.go`, `memory_test.go`, `internal/store/state_test.go`, `internal/web/chatstate_test.go`: alarm wake-ups (fresh context, scheduler, limits, pausing after failures), the note and task tools, memory read across chats and written only at home, and the migration of older agents, Plan Book tasks and memories into chats.
+- The Feed, pictures and voice, the Tools menu and the help pages each have their own test files in `internal/engine` and `internal/web`; the Developer guide lists them.
 
 The mock server (`go run ./cmd/mockllm`) exercises every feature without an API key.
 
@@ -648,7 +603,7 @@ The mock server (`go run ./cmd/mockllm`) exercises every feature without an API 
 <details>
 <summary><b>Extending</b>: common recipes for changing the code</summary>
 
-### Add an admin setting
+### Add a Server setting
 1. Add a field and default in `store/settings.go` (`Settings`, `DefaultSettings`, `LoadSettings`, `SaveSettings`).
 2. Add an input in `templates/admin.html` (settings tab) and parse it in `web/admin.go → adminSettingsSave`.
 3. Read it in the engine through `tc.settings` (loaded once per run).
@@ -658,7 +613,7 @@ The mock server (`go run ./cmd/mockllm`) exercises every feature without an API 
 2. Add the query functions in the relevant `store/*.go` file. Keep SQL out of other packages.
 
 ### Add a page or endpoint
-1. Register the route in `web/server.go → Handler()` with `u(...)` (signed in) or `a(...)` (admin). CSRF is enforced on every non-GET automatically.
+1. Register the route in `web/server.go → Handler()` with `u(...)`, which asks for the signed-in account. CSRF is enforced on every non-GET automatically. A page without an account (like the read-only link) is registered on `mux` directly.
 2. For htmx fragments, put a `{{define "name"}}` in the page template and return it with `s.renderPartial(w, r, page, "name", data)`. Return `HX-Retarget: #flash` for errors (`s.flash`).
 3. New page template? Add its name to the `pages` list in `parseTemplates`.
 
@@ -669,41 +624,39 @@ The mock server (`go run ./cmd/mockllm`) exercises every feature without an API 
 ### Support a non-OpenAI-compatible API (e.g. a native Anthropic or Gemini endpoint)
 Everything above `llm` speaks `llm.Request` / `llm.Result`. Add a `kind` column to `providers`, write `llm/anthropic.go` exposing the same `Stream(ctx, req, onDelta)` signature, and switch on the kind in `engine/run.go → streamStep` and `engine/compact.go`. Many vendors also offer OpenAI-compatible endpoints, which work today without changes.
 
-### Change who pays
-All billing decisions are in `engine/run.go → prepare()` (key usage rules) and `recordUsage()` (which user is charged). Quota checks are in `checkQuota()`.
+### Change how usage is counted and limited
+`engine/run.go → recordUsage()` writes one row per model call, and `checkQuota()` stops a run when the token budget is used up. The budget is saved in `web/admin.go → adminBudget`.
 
 ### Change compaction
 `engine/compact.go`. The trigger rules are at the top of `maybeCompact`, followed by the prompt and the summary write. The summary is stored on `threads.summary`, and `threads.compacted_until_run` marks the boundary.
 
 ### Change what needs approval
-Approval is decided per server (`mcp_servers.approval`) in `engine/tools.go → openTools` (`route.ask`) and waited for in `awaitApproval`. To approve per *tool* instead of per server, store a set of tool names on the server row and set `ask` only for those. Who may decide is checked in `web/chat.go → decideApproval` (run author or chat owner).
+Approval is decided per server (`mcp_servers.approval`) in `engine/tools.go → openTools` (`route.ask`) and waited for in `awaitApproval`. To approve per *tool* instead of per server, store a set of tool names on the server row and set `ask` only for those. The decision arrives in `web/chat.go → decideApproval`.
 
 ### Support another file type
 `internal/files/files.go → Classify` sniffs the bytes and returns a kind, MIME type and extracted text. Add a case there (e.g. DOCX → unzip `word/document.xml` and strip tags) and the file's extension to `store.AllowedFileTypes`. Everything downstream only sees text.
 
-### Allow stdio MCP servers (admin-only)
-Deliberately not implemented, because a user-supplied command means remote code execution on the host. If you need it, add an admin-managed table and a stdio transport in `mcp/` (JSON-RPC over the process's stdin/stdout). Never let regular users configure the command.
+### Allow stdio MCP servers
+Deliberately not implemented, because a command typed into the app would run on the host: anyone who got into the account could run anything there. If you need it, add a stdio transport in `mcp/` (JSON-RPC over the process's stdin/stdout) and take the command from the server's own configuration, never from a form in the app.
 
 </details>
 
 <details>
-<summary><b>Security notes</b>: how users, keys and the server are protected</summary>
+<summary><b>Security notes</b>: how your account, keys and the server are protected</summary>
 
 - **Passwords**: bcrypt. **Sessions**: random 256-bit tokens, only the SHA-256 is stored, HttpOnly + SameSite=Lax cookies.
 - **CSRF**: per-session token, required on every non-GET (`X-CSRF-Token` header or `_csrf` field).
 - **XSS**: templates auto-escape. Model output is rendered as Markdown and passed through DOMPurify (with `style` attributes stripped). The CSP is `default-src 'self'` with **no `unsafe-inline`** for scripts or styles, plus `frame-ancestors 'none'`, `base-uri 'self'` and `form-action 'self'`.
 - **Uploads**: types are decided by sniffing the bytes, never by the file name. Documents are served as downloads (`Content-Disposition: attachment`), and HTML/XML uploads are served as plain text, so an uploaded page can never run in Knitnox's origin.
-- **Sign-up** is closed unless an admin opens it, is limited to 10 accounts per address in 15 minutes, and the first-account-is-admin rule is decided inside one database statement.
-- **Login**: within 15 minutes, 10 wrong passwords for one account from one address, 30 failures from one address, or 100 for one account from anywhere lock that out for 15 minutes. So a stranger cannot lock a known name out by failing on purpose. Whether a name exists, or is disabled, is told only to someone who knows its password. Behind a proxy on the same machine the caller's address is the **last** entry of `X-Forwarded-For`. Changing or resetting a password signs the other devices out.
+- **One account**: there is no sign-up. The set-up page works only while no account exists, and two set-ups at the same moment still make one account. Once you have set it up, nobody else can.
+- **Login**: within 15 minutes, 10 wrong passwords for one account from one address, 30 failures from one address, or 100 for one account from anywhere lock that out for 15 minutes. So a stranger cannot lock you out by failing on purpose. A failed login never says whether the username exists. Behind a proxy on the same machine the caller's address is the **last** entry of `X-Forwarded-For`. Changing or resetting a password signs the other devices out.
 - **Pictures from other sites** in an answer are not loaded by themselves: a button stands in their place and the picture loads on a click. Otherwise text the AI was fed (a web page, a file, a tool result) could make it write a picture address that carries your data to someone else's server.
-- **Tool approval**: "Ask before running" is the safe default for anything with side effects. Only the chat owner or the person whose message triggered the call can decide, and "Always allow" (which switches the server to automatic) is owner-only.
+- **Tool approval**: "Ask before running" is the safe default for anything with side effects. The card goes to you, and "Always allow" switches that server to automatic.
 - **API keys / MCP headers**: AES-256-GCM at rest and never sent back to the browser (shown as `sk-…abcd`).
-- **Groups**: a group is its own kind of chat. Nobody's personal tools, memory, tool servers or custom instructions are used in one; it has a memory and tool servers of its own. A personal key is used by others only when a group's admin picks one of their own models for that group.
-- **Read-only links**: a personal chat can be shown to anyone who has its link, without an account. The link shows the chat as it was when it was made, hides tool results unless the owner shows them, and can be stopped; an admin can turn links off for the whole server.
-- **SSRF**: users can make the server call an address they enter (their own provider's base URL, a tool server, a picture link a provider returns). `internal/netguard` checks every such connection where it is opened, after the name was looked up, so redirects and names that change are covered. Link-local addresses (`169.254.0.0/16`, `fe80::/10`, where cloud hosts keep credentials) are always refused. With **Admin → Settings → Keep users' own providers and tools away from this server's network** on, this machine and private networks are refused too. It is off at first because a tool server or Ollama on the same machine is common; turn it on when not everyone with an account is fully trusted. Addresses an admin sets up (shared providers) are never checked.
+- **Read-only links**: a chat can be shown to anyone who has its link, without an account. The link shows the chat as it was when it was made, hides tool results unless you show them, and can be stopped; **Server → Settings** turns links off altogether.
+- **SSRF**: a tool server is an address the server calls, and the AI can be talked into calling one. `internal/netguard` checks every connection to a tool server where it is opened, after the name was looked up, so redirects and names that change are covered. Link-local addresses (`169.254.0.0/16`, `fe80::/10`, where cloud hosts keep credentials) are always refused. With **Server → Settings → Keep tool servers away from this computer's own network** on, this machine and private networks are refused too. It is off at first because a tool server on the same machine is common. The providers under **Server → Providers** are never checked, so Ollama on the same machine always works.
 - **Tool calls are not repeated blindly**: a call is retried only when it cannot have reached the tool (connection refused, or the server answered 429/503). After a timeout or a lost answer the model is told the tool may have run.
 - **The key file**: `secret.key` lies next to the database and is copied into every backup, so the encryption of API keys protects against someone who gets only the database file, not the whole folder or a backup. To keep them apart, set `KNITNOX_SECRET` in the service's environment instead and delete `secret.key` (existing keys then have to be entered again unless the value is the file's content).
-- **Audit**: every admin action (providers, models, users, quotas, password resets, settings) is recorded with who did it, under Admin → Audit.
 
 </details>
 
@@ -714,9 +667,9 @@ Deliberately not implemented, because a user-supplied command means remote code 
 - MCP: Streamable HTTP transport only. The legacy HTTP+SSE transport (`GET /sse`), OAuth flows and stdio are not supported. Static auth headers work.
 - Files: images, PDF (text layer only, no OCR) and text-like files. Images are sent for the current turn and the 3 before it, documents for the current turn and the 6 before it; older ones become a short note to save tokens, so the summary has to carry what matters. Word/Excel/PowerPoint are not parsed.
 - Search matches the beginnings of words (prefix queries) in message text, not inside attached files.
-- A tool call waiting for approval blocks that chat's queue until someone decides or the timeout passes.
-- The sidebar doesn't live-update when someone invites you; reload to see new chats.
-- No e-mail: a forgotten password is reset by an admin, or on the server's command line.
+- One account. There is no second account, no sign-up and no shared chats; to show a chat to someone, use its read-only link.
+- A tool call waiting for approval blocks that chat's queue until you decide or the timeout passes.
+- No e-mail: a forgotten password is reset on the command line of the machine where Knitnox runs.
 - Over plain `http://`, six or more open Knitnox tabs make further pages wait (see Deployment).
 - Backups are full copies. There is no incremental backup and no built-in copy to another machine.
 

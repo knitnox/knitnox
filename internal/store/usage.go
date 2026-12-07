@@ -26,7 +26,7 @@ func (s *Store) RecordUsage(e UsageEntry) error {
 	return err
 }
 
-// PeriodStart returns the start (UTC) of the current quota period.
+// PeriodStart returns the start (UTC) of the current budget period.
 func PeriodStart(period string, now time.Time) time.Time {
 	now = now.UTC()
 	if period == "daily" {
@@ -35,7 +35,7 @@ func PeriodStart(period string, now time.Time) time.Time {
 	return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 }
 
-// UsedTokens sums billable tokens for the user's current period.
+// UsedTokens sums the tokens used in the current period.
 func (s *Store) UsedTokens(userID int64, period string) (int64, error) {
 	var n int64
 	err := s.DB.QueryRow(`SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0) FROM usage_log
@@ -44,6 +44,8 @@ func (s *Store) UsedTokens(userID int64, period string) (int64, error) {
 	return n, err
 }
 
+// Quota is the owner's token budget: how many tokens may be used per day or
+// month before new turns are refused. It guards against a runaway alarm.
 type Quota struct {
 	Period     string
 	TokenLimit int64 // 0 = unlimited
@@ -66,36 +68,11 @@ func (s *Store) SetQuota(userID int64, q Quota) error {
 }
 
 type UsageRow struct {
-	Username         string
 	ModelName        string
 	Requests         int64
 	PromptTokens     int64
 	CompletionTokens int64
 	Cost             float64
-	Billable         bool
-}
-
-// UsageReport groups usage since a time by user and model (billable separated).
-func (s *Store) UsageReport(since time.Time) ([]UsageRow, error) {
-	rows, err := s.DB.Query(`SELECT COALESCE(u.username, '(deleted)'), l.model_name, COUNT(*),
-		SUM(l.prompt_tokens), SUM(l.completion_tokens), SUM(l.cost), l.billable
-		FROM usage_log l LEFT JOIN users u ON u.id = l.user_id
-		WHERE l.created_at >= ?
-		GROUP BY l.user_id, l.model_name, l.billable
-		ORDER BY SUM(l.prompt_tokens + l.completion_tokens) DESC`, FormatTime(since))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []UsageRow
-	for rows.Next() {
-		var r UsageRow
-		if err := rows.Scan(&r.Username, &r.ModelName, &r.Requests, &r.PromptTokens, &r.CompletionTokens, &r.Cost, &r.Billable); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
 }
 
 // ModelUsageReport groups usage since a time by model only.

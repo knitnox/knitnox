@@ -123,39 +123,29 @@ func (s *Store) SaveFeedModels(userID int64, m FeedModels) error {
 	return err
 }
 
-// FeedMediaModel returns the model that makes media of one kind for a user,
-// with its provider. Nobody has to choose anything first:
-//
-//	the model they picked on the Feed settings page, if it still exists;
-//	else the first model of that kind the admin shares with everyone;
-//	else the first one on their own providers.
-//
-// nil, nil, nil = none (they turned that kind off, or nothing is set up).
+// FeedMediaModel returns the model that makes media of one kind, with its
+// provider: the one picked on the Feed settings page if it still exists, else
+// the first model of that kind. nil, nil, nil = none (that kind is turned
+// off, or nothing is set up).
 func (s *Store) FeedMediaModel(userID int64, kind string) (*Model, *Provider, error) {
 	fm := s.FeedModelsFor(userID)
 	choice := map[string]int64{MediaImage: fm.Image, MediaVoice: fm.Voice, MediaVideo: fm.Video}[kind]
 	if choice < 0 {
 		return nil, nil, nil
 	}
-	opts, err := s.KindModelOptions(userID, kind)
+	opts, err := s.KindModelOptions(kind)
 	if err != nil {
 		return nil, nil, err
 	}
-	var id, own int64
+	var id int64
 	for _, o := range opts {
 		if o.ModelID == choice {
 			id = o.ModelID
 			break
 		}
-		if id == 0 && !o.Personal {
-			id = o.ModelID // the server's model, unless the chosen one turns up
+		if id == 0 {
+			id = o.ModelID // the first model, unless the chosen one turns up
 		}
-		if own == 0 && o.Personal {
-			own = o.ModelID
-		}
-	}
-	if id == 0 {
-		id = own // nothing shared: a model on their own provider works without being picked
 	}
 	if id == 0 {
 		return nil, nil, nil
@@ -171,10 +161,10 @@ func (s *Store) FeedMediaModel(userID int64, kind string) (*Model, *Provider, er
 	return m, p, nil
 }
 
-// FeedMediaSince counts the media a user had made with server models since a moment (UTC text time).
+// FeedMediaSince counts the media made since a moment (UTC text time).
 func (s *Store) FeedMediaSince(userID int64, since string) int {
 	var n int
-	s.DB.QueryRow(`SELECT COUNT(*) FROM feed_posts WHERE user_id = ? AND media_kind != '' AND media_shared = 1 AND created_at >= ?`, userID, since).Scan(&n)
+	s.DB.QueryRow(`SELECT COUNT(*) FROM feed_posts WHERE user_id = ? AND media_kind != '' AND created_at >= ?`, userID, since).Scan(&n)
 	return n
 }
 

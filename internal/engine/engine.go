@@ -39,28 +39,21 @@ const RunWaiting = "waiting"
 type RunEvent struct {
 	ThreadID, RunID, AuthorID int64
 	Status, Error             string
+	Alarm                     bool // the chat's alarm started the run; nobody was waiting for it
 }
 
 // ApprovalEvent is passed to the OnApproval hook when a tool call needs a decision.
 type ApprovalEvent struct {
 	ThreadID, RunID, ApprovalID int64
-	Approvers                   []int64 // users who may decide (run author + thread owner)
+	UserID                      int64 // the chat's owner, who decides
 	ToolName, ServerName        string
 }
 
 // FeedEvent is passed to the OnFeedPost hook when a post is added to a feed.
 type FeedEvent struct {
 	UserID, PostID int64 // whose feed, which post
-	Public         bool  // shared with everyone on the server
+	Public         bool  // unused since there is one person (always false)
 	By             store.FeedActor
-}
-
-// PlanEvent is passed to the OnPlanTask hook when the AI or an agent adds a
-// task to someone's Plan Book, or ticks one off.
-type PlanEvent struct {
-	UserID, TaskID int64
-	Done           bool // ticked off (false = added)
-	By             store.PlanActor
 }
 
 type Engine struct {
@@ -72,8 +65,7 @@ type Engine struct {
 	OnRunFinished func(RunEvent)
 	OnApproval    func(ApprovalEvent)
 	OnFeedPost    func(FeedEvent)
-	OnPlanTask    func(PlanEvent)
-	// ApprovalTimeout overrides the admin setting when > 0 (tests).
+	// ApprovalTimeout overrides the setting when > 0 (tests).
 	ApprovalTimeout time.Duration
 	// runLimit, when set, replaces the length of the per-run time limit (tests).
 	runLimit func(time.Duration) time.Duration
@@ -144,7 +136,7 @@ func (e *Engine) Start() error {
 		e.wake(id)
 	}
 	e.wg.Add(1)
-	go e.scheduler() // starts scheduled agents (agents.go)
+	go e.scheduler() // rings the chats' alarms (alarm.go)
 	return nil
 }
 
@@ -306,7 +298,7 @@ func (e *Engine) Waiting(threadID int64) bool {
 	return e.waiting[threadID]
 }
 
-// RunningCount is the number of generations in flight (admin dashboard).
+// RunningCount is the number of generations in flight (Server → Usage).
 func (e *Engine) RunningCount() int { return e.slots.used() }
 
 func (e *Engine) publishQueue(threadID int64) {
@@ -497,7 +489,7 @@ func (e *Engine) process(run *store.Run) {
 		case e.baseCtx.Err() != nil:
 			status, errMsg = store.RunInterrupted, "server shutting down"
 		case ctx.Err() == nil && runCtx.Err() != nil:
-			status, errMsg = store.RunFailed, fmt.Sprintf("stopped after %d minutes, the longest a reply may take (an admin can change this limit)", maxMin)
+			status, errMsg = store.RunFailed, fmt.Sprintf("stopped after %d minutes, the longest a reply may take (change this limit under Server → Settings)", maxMin)
 			e.log.Warn("run hit the time limit", "run", run.ID, "thread", run.ThreadID, "minutes", maxMin)
 		default:
 			status, errMsg = store.RunFailed, err.Error()
@@ -506,11 +498,11 @@ func (e *Engine) process(run *store.Run) {
 	}
 	e.finishRun(run.ID, status, errMsg, steps)
 	e.st.TouchThread(run.ThreadID)
-	e.agentHealth(run, status) // tell the owner's feed when an agent starts having trouble, or works again (agents.go)
+	e.alarmDone(run, status) // an alarm whose wake-ups keep failing pauses itself (alarm.go)
 	e.hub.Publish(run.ThreadID, EvRun, map[string]any{"run_id": run.ID, "status": status, "error": errMsg})
 	e.hub.Publish(run.ThreadID, EvMessages, nil)
 	if e.OnRunFinished != nil {
-		ev := RunEvent{ThreadID: run.ThreadID, RunID: run.ID, AuthorID: run.AuthorUserID, Status: status, Error: errMsg}
+		ev := RunEvent{ThreadID: run.ThreadID, RunID: run.ID, AuthorID: run.AuthorUserID, Status: status, Error: errMsg, Alarm: run.IsAlarm()}
 		e.hook("run-finished hook", func() { e.OnRunFinished(ev) })
 	}
 }

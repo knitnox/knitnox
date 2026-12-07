@@ -29,6 +29,19 @@ type Store struct {
 	DB        *sql.DB
 	Box       *secret.Box // encrypts API keys / MCP headers at rest
 	UploadDir string      // image attachments live here
+	path      string      // the database file
+}
+
+// keepBefore names the migrations that delete data for good. Before one of
+// them changes a database that is already in use, a copy of the database is
+// written next to it (CopyBefore), so that the step can be undone by hand.
+// The copy holds the database only: uploaded files are not in it.
+var keepBefore = map[string]bool{"020_single_user": true}
+
+// CopyBefore is the file that holds the database as it was before the given
+// migration ran.
+func CopyBefore(dbPath, version string) string {
+	return filepath.Join(filepath.Dir(dbPath), "knitnox-before-"+version+".db")
 }
 
 // Open opens (creating if needed) the database file and applies migrations.
@@ -47,7 +60,7 @@ func Open(path string, box *secret.Box) (*Store, error) {
 	if err := db.Ping(); err != nil {
 		return nil, err
 	}
-	s := &Store{DB: db, Box: box, UploadDir: filepath.Join(filepath.Dir(path), "uploads")}
+	s := &Store{DB: db, Box: box, UploadDir: filepath.Join(filepath.Dir(path), "uploads"), path: path}
 	if err := os.MkdirAll(s.UploadDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -70,6 +83,10 @@ func (s *Store) migrate() error {
 		return err
 	}
 	sort.Strings(files)
+	var inUse int // migrations applied before this start: 0 on a new install
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&inUse); err != nil {
+		return err
+	}
 	for _, f := range files {
 		version := strings.TrimSuffix(filepath.Base(f), ".sql")
 		var n int
@@ -78,6 +95,11 @@ func (s *Store) migrate() error {
 		}
 		if n > 0 {
 			continue
+		}
+		if keepBefore[version] && inUse > 0 {
+			if err := s.keepCopy(version); err != nil {
+				return fmt.Errorf("%s deletes data, and the copy of the database that is kept first could not be written: %w", version, err)
+			}
 		}
 		body, err := migrationFS.ReadFile(f)
 		if err != nil {
@@ -98,6 +120,25 @@ func (s *Store) migrate() error {
 		if err := tx.Commit(); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// keepCopy writes the database as it is now to CopyBefore(version) and checks
+// that the copy can be read. A copy that is already there is left alone: it is
+// from an earlier attempt, and so from before anything was changed.
+func (s *Store) keepCopy(version string) error {
+	dest := CopyBefore(s.path, version)
+	if _, err := os.Stat(dest); err == nil {
+		return nil
+	}
+	if _, err := s.DB.Exec(`VACUUM INTO ?`, filepath.ToSlash(dest)); err != nil {
+		os.Remove(dest)
+		return err
+	}
+	if err := CheckDatabaseFile(dest); err != nil {
+		os.Remove(dest)
+		return err
 	}
 	return nil
 }

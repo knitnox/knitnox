@@ -20,9 +20,7 @@ func TestToolsSwitchedOffForOneChat(t *testing.T) {
 	servers, _ := f.st.ListMCPServers(f.owner)
 	serverKey := store.ToolServerKey(servers[0].ID)
 	f.st.SetFeedEnabled(f.owner, true)
-	f.st.SetPlanEnabled(f.owner, true)
-	f.st.SaveMemorySettings(f.owner, store.MemorySettings{Enabled: true})
-	pid, _ := f.st.CreateProvider(nil, "media", mp.URL, "k")
+	pid, _ := f.st.CreateProvider("media", mp.URL, "k")
 	f.st.CreateModelKind(pid, "img-1", store.ModelImage, 0, 0, 0, false)
 
 	chat, _ := f.st.CreateThread(f.owner, f.modelID)
@@ -43,9 +41,19 @@ func TestToolsSwitchedOffForOneChat(t *testing.T) {
 		return false
 	}
 	groups := map[string]string{ // switch -> a tool that belongs to it
-		store.ToolMemory: "memory_search", store.ToolPlan: "plan_list", store.ToolFeed: "feed_post",
+		store.ToolMemory: "memory_search", store.ToolTasks: "task_add", store.ToolAlarm: "alarm_set", store.ToolFeed: "feed_post",
 		store.ToolPictures: "make_picture", serverKey: "_lookup",
 	}
+	// Looking into the memory of the person's other chats is one more switch: it changes how
+	// memory_search is described, not which tools there are.
+	if sys := offered(chat).System; !strings.Contains(sys, otherChatsNote) {
+		t.Fatalf("the prompt does not say that the other chats can be searched:\n%s", sys)
+	}
+	f.st.SetThreadTool(chat, store.ToolChats, false)
+	if r := offered(chat); strings.Contains(r.System, otherChatsNote) || !has(r, "memory_search") {
+		t.Fatal("switching the other chats off should keep the chat's own memory and stop the look into the others")
+	}
+	f.st.SetThreadTool(chat, store.ToolChats, true)
 
 	all := offered(chat)
 	for key, tool := range groups {
@@ -79,7 +87,7 @@ func TestToolsSwitchedOffForOneChat(t *testing.T) {
 	if len(none.Tools) != 0 {
 		t.Fatalf("everything is off but these are offered: %v", none.Tools)
 	}
-	for _, word := range []string{"make_picture", "## Feed", "memory_search", "plan_list"} {
+	for _, word := range []string{"make_picture", "## Feed", "memory_search", "task_add", "alarm_set", "<chat_state>"} {
 		if strings.Contains(none.System, word) {
 			t.Errorf("the system prompt still mentions %q", word)
 		}
@@ -96,14 +104,13 @@ func TestToolsSwitchedOffForOneChat(t *testing.T) {
 	}
 }
 
-// Nobody has to choose a model first: the server's is used, and someone with
-// only their own model gets that one.
+// Nobody has to choose a model first: the first one of its kind is used. A
+// chosen one wins, and a kind can be turned off.
 func TestMediaModelDefaults(t *testing.T) {
 	mp := newMediaProvider(t)
 	f := setup(t, mp.URL)
-	bob, _ := f.st.CreateUser("bob", "h", "user")
-	model := func(user int64, kind string) string {
-		m, _, err := f.st.FeedMediaModel(user, kind)
+	model := func(kind string) string {
+		m, _, err := f.st.FeedMediaModel(f.owner, kind)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,41 +119,33 @@ func TestMediaModelDefaults(t *testing.T) {
 		}
 		return m.Name
 	}
-	if got := model(bob, store.MediaImage); got != "" {
+	if got := model(store.MediaImage); got != "" {
 		t.Fatalf("with nothing set up: %q", got)
 	}
 
-	// Bob adds his own picture model: it works without visiting the Feed settings.
-	own, _ := f.st.CreateProvider(&bob, "bob's", mp.URL, "k")
-	f.st.CreateModelKind(own, "bob-img", store.ModelImage, 0, 0, 0, false)
-	if got := model(bob, store.MediaImage); got != "bob-img" {
-		t.Fatalf("only an own model: %q", got)
+	// Models are added under Providers: they work without visiting the Feed settings.
+	first := sharedProvider(t, f)
+	f.st.CreateModelKind(first, "first-img", store.ModelImage, 0, 0, 0, false)
+	f.st.CreateModelKind(first, "first-tts", store.ModelVoice, 0, 0, 0, false)
+	if model(store.MediaImage) != "first-img" || model(store.MediaVoice) != "first-tts" {
+		t.Fatalf("picture %q, voice %q", model(store.MediaImage), model(store.MediaVoice))
 	}
-	if got := model(f.owner, store.MediaImage); got != "" {
-		t.Fatalf("someone else gets bob's model: %q", got)
-	}
-
-	// The admin shares models: everyone has them at once; bob's default becomes the server's.
-	shared := sharedProvider(t, f)
-	f.st.CreateModelKind(shared, "server-img", store.ModelImage, 0, 0, 0, false)
-	f.st.CreateModelKind(shared, "server-tts", store.ModelVoice, 0, 0, 0, false)
-	for _, u := range []int64{f.owner, bob} {
-		if model(u, store.MediaImage) != "server-img" || model(u, store.MediaVoice) != "server-tts" {
-			t.Fatalf("user %d: picture %q, voice %q", u, model(u, store.MediaImage), model(u, store.MediaVoice))
-		}
-		if pic, voice := f.eng.CanMakeInChat(u); !pic || !voice {
-			t.Fatalf("user %d cannot use the shared models in a chat", u)
-		}
+	if pic, voice := f.eng.CanMakeInChat(f.owner); !pic || !voice {
+		t.Fatal("the models cannot be used in a chat")
 	}
 
-	// Bob picks his own again, or turns pictures off: both are respected.
-	bobImg := f.st.ModelIDByName(own, "bob-img")
-	f.st.SaveFeedModels(bob, store.FeedModels{Image: bobImg})
-	if got := model(bob, store.MediaImage); got != "bob-img" {
-		t.Fatalf("after choosing his own: %q", got)
+	// Another one is picked, or pictures are turned off: both are respected.
+	second, _ := f.st.CreateProvider("second", mp.URL, "k")
+	f.st.CreateModelKind(second, "second-img", store.ModelImage, 0, 0, 0, false)
+	if got := model(store.MediaImage); got != "first-img" {
+		t.Fatalf("a second model took over by itself: %q", got)
 	}
-	f.st.SaveFeedModels(bob, store.FeedModels{Image: -1})
-	if got := model(bob, store.MediaImage); got != "" {
+	f.st.SaveFeedModels(f.owner, store.FeedModels{Image: f.st.ModelIDByName(second, "second-img")})
+	if got := model(store.MediaImage); got != "second-img" {
+		t.Fatalf("after choosing the second: %q", got)
+	}
+	f.st.SaveFeedModels(f.owner, store.FeedModels{Image: -1})
+	if got := model(store.MediaImage); got != "" {
 		t.Fatalf("after turning pictures off: %q", got)
 	}
 }

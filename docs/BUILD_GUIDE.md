@@ -35,7 +35,7 @@ Run it:
 .\knitnox.exe
 ```
 
-Then open `http://localhost:8080`. The first account you create is the admin.
+Then open `http://localhost:8080`. The first time, Knitnox asks you to choose a username and a password. That is its one account.
 
 To use another port:
 
@@ -182,7 +182,7 @@ The `dist` folder is not kept in Git. Public downloads come from GitHub Releases
 
 ## Release a new version
 
-Downloads for users are made by GitHub, not on your computer. Pushing a version tag starts `.github/workflows/release.yml`. It runs the checks, builds all six targets with `scripts/build-all.sh`, and publishes a **GitHub Release** with the six archives and `SHA256SUMS.txt`.
+Public downloads are made by GitHub, not on your computer. Pushing a version tag starts `.github/workflows/release.yml`. It runs the checks, builds all six targets with `scripts/build-all.sh`, and publishes a **GitHub Release** with the six archives and `SHA256SUMS.txt`.
 
 1. Make sure `main` is what you want to ship and its **test** run on GitHub is green.
 2. Pick the version number: `v` plus three numbers.
@@ -191,7 +191,7 @@ Downloads for users are made by GitHub, not on your computer. Pushing a version 
    |---|---|
    | Fixes only | `v1.0.0` → `v1.0.1` |
    | New features, nothing breaks | `v1.0.1` → `v1.1.0` |
-   | Admins must do something by hand to upgrade | `v1.1.0` → `v2.0.0` |
+   | Something must be done by hand to upgrade, or the upgrade cannot be undone | `v1.1.0` → `v2.0.0` |
 
 3. Tag and push:
 
@@ -201,7 +201,7 @@ Downloads for users are made by GitHub, not on your computer. Pushing a version 
    ```
 
 4. Watch the **release** run under the repository's **Actions** tab. It takes a few minutes.
-5. Open **Releases**, read the notes GitHub wrote from the commits, and edit them into a few plain sentences: what is new, and anything an admin must know before upgrading.
+5. Open **Releases**, read the notes GitHub wrote from the commits, and edit them into a few plain sentences: what is new, and anything to know before upgrading, such as making a backup first.
 
 **Shipping the same version again.** Right after a release you may want a fix in it without a new number. Move the tag to the newer commit and push it over the old one:
 
@@ -219,7 +219,7 @@ Good to know:
 - **Try it first.** A tag with a hyphen, like `v1.1.0-rc1`, becomes a *pre-release*. It gets its own page and downloads, but "latest" keeps pointing at the last real release.
 - **A release went wrong?** Delete the release and its tag on GitHub (`gh release delete v1.0.0 --cleanup-tag`), fix the problem, and tag again. If people may already have downloaded it, publish a new number instead.
 - **Do not rename the files.** The website, the Install guide and the README link to them by name. If you add a target, add it to both build scripts and to those three places.
-- **Downloads are not signed**, so Windows and macOS warn on first start. The Install guide explains this to users, with the prices: US$99 a year for Apple, about US$200–400 a year for a Windows certificate. To start signing one day, add the certificate as a repository secret and a signing step after the build in `release.yml`; nothing else changes.
+- **Downloads are not signed**, so Windows and macOS warn on first start. The Install guide explains this, with the prices: US$99 a year for Apple, about US$200–400 a year for a Windows certificate. To start signing one day, add the certificate as a repository secret and a signing step after the build in `release.yml`; nothing else changes.
 - **First release only:** if the run fails with a permission error, check under **Settings → Actions → General → Workflow permissions** that the organisation lets workflows write. The workflow asks for `contents: write` itself, which is normally enough.
 
 ## Move the build to another machine
@@ -238,7 +238,7 @@ Good to know:
    .\knitnox.exe             # Windows
    ```
 
-4. Open `http://<that-machine>:8080` and create the first account.
+4. Open `http://<that-machine>:8080` and set up the account: a username and a password.
 
 Data is stored in a `data` folder next to where you start it. Set `KNITNOX_DATA` to choose another place. Automatic backups go to `data/backups`; set `KNITNOX_BACKUP_DIR` to a folder on another disk.
 
@@ -281,4 +281,4 @@ go test ./...     # every package should say "ok"
 
 ## Where to go next
 
-The README covers running Knitnox as a service, the reverse proxy, backups, forgotten passwords and upgrades.
+The README covers running Knitnox as a service, the reverse proxy, backups, a forgotten password and upgrades.

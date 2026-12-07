@@ -9,18 +9,18 @@
 // Behaviour: replies with a streamed echo of your message. If your message
 // contains the word "time" and MCP tools are offered, it calls the "clock" tool
 // first; "think" streams a fake reasoning trace; images are counted back to you.
-// With memory turned on (Memory page), "remember ..." saves your message as a
-// memory and "recall ..." searches it. With the Plan Book turned on, "todo ..."
-// adds a task and "plan" lists the open ones. With the Feed turned on, "post ..."
-// adds a post with a short report and a small chart, "draw ..." a post with a
+// Every chat has its own memory, note, tasks and alarm: "remember ..." saves
+// your message as a memory of the chat and "recall ..." searches it (and the
+// memory of your other chats); "note ..." writes the chat's
+// note, "todo ..." adds a task and "tasks" lists them; "alarm 10 ..." sets the
+// chat's alarm to ring in 10 minutes with the rest as its prompt, and "alarm off"
+// removes it. When the alarm rings, the prompt is answered like a message, so an
+// alarm with the prompt "todo water the plants" adds a task. With the Feed
+// turned on, "post ..." adds a post with a short report and a small chart, "draw ..." a post with a
 // diagram, and "picture ...", "say ..." and "film ..." a post with a picture, a
 // recording or a video (add the models mock-image, mock-voice and mock-video and
 // mark them as Pictures, Voice and Video). POST /v1/embeddings returns simple
 // word-based vectors, so "smart search" can be tried with a model named "mock-embed".
-// In a group, "remember ..." and "recall ..." use the group's own memory. In a
-// personal chat that is connected to a group (Tools menu, or "Take to my chat"),
-// "group recall ..." searches that group's memory and "group messages" reads its
-// latest messages.
 package main
 
 import (
@@ -117,8 +117,8 @@ func chat(w http.ResponseWriter, r *http.Request) {
 			if i := strings.Index(lastUser, "]\n"); i > 0 && strings.HasPrefix(lastUser, "[") {
 				lastUser = lastUser[i+2:] // Knitnox puts "[date, time]" on the first line of each message
 			}
-			if i := strings.Index(lastUser, "]: "); i > 0 && i < 66 && strings.HasPrefix(lastUser, "[") && !strings.Contains(lastUser[:i], "\n") {
-				lastUser = lastUser[i+3:] // in a group every message starts with "[sender]: "
+			if i := strings.Index(lastUser, "\n\n<chat_state>"); i >= 0 {
+				lastUser = lastUser[:i] // Knitnox adds the chat's note, open tasks and alarm to the newest message
 			}
 		case "tool":
 			lastTool, sawTool = m.Content.text, true
@@ -166,7 +166,7 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "data: [DONE]\n\n")
 		return
 	}
-	// Long-term memory (offered when the user turned it on): "remember ..." saves, "recall ..." searches.
+	// The chat's memory: "remember ..." saves, "recall ..." searches.
 	if save := toolNamed("memory_save"); save != "" && !sawTool && strings.HasPrefix(lower, "remember") {
 		fact := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lastUser[len("remember"):]), "that"))
 		callTool(save, map[string]any{"content": fact})
@@ -176,23 +176,34 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		callTool(search, map[string]any{"query": strings.TrimSpace(lastUser[len("recall"):])})
 		return
 	}
-	// A group this personal chat is connected to: "group recall ..." searches its memory, "group messages" reads its latest messages.
-	if search := toolNamed("group_memory_search"); search != "" && !sawTool && strings.HasPrefix(lower, "group recall") {
-		callTool(search, map[string]any{"query": strings.TrimSpace(lastUser[len("group recall"):])})
+	// The chat's note and tasks: "note ..." writes the note, "todo ..." adds a task, "tasks" lists them.
+	if write := toolNamed("note_write"); write != "" && !sawTool && strings.HasPrefix(lower, "note ") {
+		callTool(write, map[string]any{"text": strings.TrimSpace(lastUser[len("note "):])})
 		return
 	}
-	if read := toolNamed("group_messages"); read != "" && !sawTool && strings.HasPrefix(lower, "group messages") {
-		callTool(read, map[string]any{"turns": 5})
-		return
-	}
-	// Plan Book (offered when the user turned it on): "todo ..." adds a task, "plan" lists what is open.
-	if add := toolNamed("plan_add"); add != "" && !sawTool && strings.HasPrefix(lower, "todo ") {
+	if add := toolNamed("task_add"); add != "" && !sawTool && strings.HasPrefix(lower, "todo ") {
 		callTool(add, map[string]any{"title": strings.TrimSpace(lastUser[len("todo "):])})
 		return
 	}
-	if list := toolNamed("plan_list"); list != "" && !sawTool && (lower == "plan" || strings.HasPrefix(lower, "plan ")) {
-		callTool(list, map[string]any{"view": "open"})
+	if list := toolNamed("task_list"); list != "" && !sawTool && strings.TrimSpace(lower) == "tasks" {
+		callTool(list, map[string]any{"include_done": true})
 		return
+	}
+	// The chat's alarm: "alarm 10 look for new mail" rings in 10 minutes with that prompt, "alarm off" removes it.
+	if off := toolNamed("alarm_off"); off != "" && !sawTool && strings.TrimSpace(lower) == "alarm off" {
+		callTool(off, map[string]any{})
+		return
+	}
+	if set := toolNamed("alarm_set"); set != "" && !sawTool && strings.HasPrefix(lower, "alarm ") {
+		minutes, prompt := 0, ""
+		fmt.Sscanf(lastUser[len("alarm "):], "%d", &minutes)
+		if parts := strings.SplitN(strings.TrimSpace(lastUser[len("alarm "):]), " ", 2); len(parts) == 2 {
+			prompt = strings.TrimSpace(parts[1])
+		}
+		if minutes > 0 && prompt != "" {
+			callTool(set, map[string]any{"prompt": prompt, "in_minutes": minutes})
+			return
+		}
 	}
 
 	// Feed (offered when the user let the AI post): "post ..." adds a post with a report and a chart.
@@ -260,17 +271,16 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(lastTool, "emor") { // an answer from a memory tool
 			reply = "Here is what the memory tool answered:\n\n> " + strings.ReplaceAll(strings.TrimSpace(lastTool), "\n", "\n> ")
 		}
-		if strings.Contains(lastTool, " of the group ") || strings.Contains(lastTool, "no longer a member") { // an answer from a tool that looks into a group
-			reply = "Here is what I found in the group:\n\n> " + strings.ReplaceAll(strings.TrimSpace(lastTool), "\n", "\n> ")
-		}
 		if strings.HasPrefix(lastTool, "The picture was made") { // an answer from make_picture
 			reply = "Here is your picture."
 		}
 		if strings.HasPrefix(lastTool, "Posted as #") { // an answer from the feed tool
 			reply = "Done. " + lastTool + " Open **Feed** in the sidebar to see it."
 		}
-		if strings.HasPrefix(lastTool, "Added: #") || strings.Contains(lastTool, " in view ") { // an answer from a Plan Book tool
-			reply = "Here is what the Plan Book tool answered:\n\n> " + strings.ReplaceAll(strings.TrimSpace(lastTool), "\n", "\n> ")
+		for _, start := range []string{"Added as task #", "- #", "This chat has no", "The note is", "The alarm is", "Error: "} { // the chat's note, tasks and alarm
+			if strings.HasPrefix(lastTool, start) {
+				reply = "Here is what the tool answered:\n\n> " + strings.ReplaceAll(strings.TrimSpace(lastTool), "\n", "\n> ")
+			}
 		}
 	}
 	for _, word := range strings.SplitAfter(reply, " ") {

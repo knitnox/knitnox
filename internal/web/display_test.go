@@ -16,8 +16,7 @@ import (
 // and a sign that a tool is running.
 func TestDisplaySwitches(t *testing.T) {
 	a := newApp(t)
-	alice := a.register("alice")
-	bob := a.register("bob")
+	alice := a.owner()
 	tid, _ := a.st.CreateThread(alice.id, 0)
 	path := fmt.Sprintf("/t/%d", tid)
 	call := func(id, name string) string {
@@ -94,10 +93,6 @@ func TestDisplaySwitches(t *testing.T) {
 	}
 	if u, _ := a.st.UserByID(alice.id); u.ShowThinking || !u.ShowTools {
 		t.Fatalf("stored for alice: thinking %v, tools %v", u.ShowThinking, u.ShowTools)
-	}
-	// One person's choice is theirs alone.
-	if u, _ := a.st.UserByID(bob.id); !u.ShowThinking || u.ShowTools {
-		t.Fatalf("bob's settings changed with alice's: thinking %v, tools %v", u.ShowThinking, u.ShowTools)
 	}
 	if s := alice.get("/settings"); !strings.Contains(s, "Show thinking") || !strings.Contains(s, "Show tool details") {
 		t.Error("the settings page lacks the switches")

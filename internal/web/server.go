@@ -84,7 +84,6 @@ func New(st *store.Store, eng *engine.Engine, h *hub.Hub, log *slog.Logger, opt 
 	eng.OnRunFinished = s.onRunFinished
 	eng.OnApproval = s.onApproval
 	eng.OnFeedPost = s.onFeedPost
-	eng.OnPlanTask = s.onPlanTask
 	return s, nil
 }
 
@@ -135,7 +134,6 @@ func (s *Server) parseTemplates() error {
 		},
 		"toolName": func(n string) string { return toolPrefix.ReplaceAllString(n, "") }, // s12_clock -> clock
 		"asset":    func(p string) string { return "/static/" + p + "?v=" + s.assetVersion },
-		"schedule": scheduleLabel, // 60 -> "Every hour"
 		"wrap": func(kv ...any) map[string]any { // pass named values to a partial: wrap "A" 1 "B" 2
 			m := map[string]any{}
 			for i := 0; i+1 < len(kv); i += 2 {
@@ -159,8 +157,6 @@ func (s *Server) parseTemplates() error {
 		"toolIn": func(t *store.Thread, r toolRow) map[string]any { // one row of the Tools menu and its chat
 			return map[string]any{"R": r, "Thread": t}
 		},
-		"sharedModels": func(opts []store.ModelOption) []store.ModelOption { return modelsWhere(opts, false) }, // the server's models
-		"ownModels":    func(opts []store.ModelOption) []store.ModelOption { return modelsWhere(opts, true) },  // the person's own
 		"displayPrefs": func(u *store.User) map[string]any { // for the "display-prefs" partial
 			return map[string]any{"ShowThinking": u.ShowThinking, "ShowTools": u.ShowTools}
 		},
@@ -177,7 +173,7 @@ func (s *Server) parseTemplates() error {
 		},
 	}
 	s.pages = map[string]*template.Template{}
-	pages := []string{"auth", "chat", "settings", "admin", "invite", "error", "search", "agents", "help", "memory", "planbook", "feed", "group", "shared"}
+	pages := []string{"auth", "chat", "settings", "admin", "error", "search", "help", "memory", "feed", "shared"}
 	for _, p := range pages {
 		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFS,
 			"templates/layout.html", "templates/partials.html", "templates/icons.html", "templates/"+p+".html")
@@ -187,17 +183,6 @@ func (s *Server) parseTemplates() error {
 		s.pages[p] = t
 	}
 	return nil
-}
-
-// modelsWhere keeps the models that are (or are not) on a provider of the person's own.
-func modelsWhere(opts []store.ModelOption, personal bool) []store.ModelOption {
-	var out []store.ModelOption
-	for _, o := range opts {
-		if o.Personal == personal {
-			out = append(out, o)
-		}
-	}
-	return out
 }
 
 // toolPrefix is the per-server prefix the engine adds to exposed tool names.
@@ -247,13 +232,13 @@ func (s *Server) Handler() http.Handler {
 	// public
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
-	mux.HandleFunc("GET /register", s.registerPage)
-	mux.HandleFunc("POST /register", s.register)
-	// The read-only link of a personal chat: for anyone who has it, no account needed.
+	mux.HandleFunc("GET /setup", s.setupPage) // a new Knitnox: makes its one account
+	mux.HandleFunc("POST /setup", s.setup)
+	// The read-only link of a chat: for anyone who has it, no account needed.
 	mux.HandleFunc("GET /s/{tok}", s.sharedPage)
 	mux.HandleFunc("GET /s/{tok}/files/{aid}", s.sharedFile)
 
-	// signed-in users
+	// everything else needs the account
 	u := func(p string, h http.HandlerFunc) { mux.Handle(p, s.requireUser(h)) }
 	u("POST /logout", s.logout)
 	u("GET /{$}", s.home)
@@ -276,86 +261,28 @@ func (s *Server) Handler() http.Handler {
 	u("POST /t/{id}/settings", s.threadSettings)
 	u("POST /t/{id}/tools", s.threadToolSet)
 	u("POST /t/{id}/delete", s.deleteThread)
-	u("POST /t/{id}/leave", s.leaveThread)
-	u("POST /t/{id}/invites", s.createInvite)
-	u("POST /t/{id}/invites/{tok}/revoke", s.revokeInvite)
-	u("POST /t/{id}/members/{uid}/remove", s.removeMember)
-	u("GET /invite/{tok}", s.invitePage)
-	u("POST /invite/{tok}", s.acceptInvite)
-
-	u("GET /groups/new", s.groupNewPage)
-	u("POST /groups", s.groupCreate)
-	u("POST /t/{id}/notice", s.groupNoticeDismiss)
-	u("GET /t/{id}/memory", s.groupMemory)
-	u("GET /t/{id}/memory/things", s.groupMemoryThings)
-	u("GET /t/{id}/memory/things/{eid}", s.groupMemoryThing)
-	u("GET /t/{id}/memory/graph", s.groupMemoryGraph)
-	u("POST /t/{id}/memory/settings", s.groupMemorySettings)
-	u("POST /t/{id}/memory/{mid}/delete", s.groupMemoryDelete)
-	u("POST /t/{id}/mcp", s.groupMCPCreate)
-	u("POST /t/{id}/mcp/{sid}", s.groupMCPAction)
 	u("POST /t/{id}/share", s.shareSave)
 	u("POST /t/{id}/share/stop", s.shareStop)
 
-	u("GET /agents", s.agentsPage)
-	u("GET /agents/new", s.agentNewPage)
-	u("GET /agents/pulse", s.agentsPulse)
-	u("POST /agents", s.agentCreate)
-	u("GET /agents/{id}/panel", s.agentPanel)
-	u("POST /agents/{id}/settings", s.agentSettings)
-	u("POST /agents/{id}/toggle", s.agentToggle)
-	u("POST /agents/{id}/run", s.agentRun)
-	u("POST /agents/{id}/memory/clear", s.agentClearMemory)
-	u("POST /agents/{id}/delete", s.agentDelete)
-	u("POST /agents/{id}/tasks", s.agentTaskCreate)
-	u("POST /agents/{id}/tasks/{tid}", s.agentTaskAction)
-	u("POST /agents/{id}/publish", s.agentPublish)
-	u("POST /agents/{id}/mcp", s.agentMCPCreate)
-	u("POST /agents/{id}/mcp/{sid}", s.agentMCPAction)
-	u("POST /t/{id}/agents/{aid}", s.threadAgentToggle)
-	u("GET /store", s.storePage)
-	u("GET /store/{sid}", s.storeDetail)
-	u("POST /store/{sid}/install", s.storeInstall)
-	u("POST /store/{sid}/delete", s.storeDelete)
-
-	u("GET /memory", s.memoryPage)
-	u("POST /memory", s.memoryCreate)
-	u("GET /memory/m/{id}", s.memoryCard)
-	u("GET /memory/m/{id}/edit", s.memoryEdit)
-	u("POST /memory/m/{id}", s.memoryUpdate)
-	u("POST /memory/m/{id}/pin", s.memoryPin)
-	u("POST /memory/m/{id}/delete", s.memoryDelete)
-	u("GET /memory/things", s.memoryThings)
-	u("GET /memory/things/{eid}", s.memoryThing)
-	u("POST /memory/things/{eid}", s.memoryThingRename)
-	u("GET /memory/graph", s.memoryGraph)
-	u("GET /memory/settings", s.memorySettingsPage)
-	u("POST /memory/settings", s.memorySwitch)
-	u("POST /memory/settings/search", s.memorySearchSettings)
-	u("POST /memory/settings/test", s.memorySearchTest)
-	u("POST /memory/reindex", s.memoryReindex)
-	u("POST /memory/delete-all", s.memoryDeleteAll)
-	u("GET /memory/export", s.memoryExport)
-
-	planUserActor := store.PlanActor{Kind: store.PlanByUser}
-	u("GET /plan", s.planPage)
-	u("POST /plan/tasks", s.planTaskCreate)
-	u("GET /plan/tasks/{id}", s.planTaskCard)
-	u("GET /plan/tasks/{id}/edit", s.planTaskEdit)
-	u("POST /plan/tasks/{id}", s.planTaskUpdate)
-	u("POST /plan/tasks/{id}/status", s.planTaskStatus)
-	u("POST /plan/tasks/{id}/due", s.planTaskDue)
-	u("POST /plan/tasks/{id}/delete", s.planTaskDelete)
-	u("POST /plan/late/today", s.planLateToday)
-	u("POST /plan/tasks/{id}/restore", s.planTaskAction(func(uid, id int64) error { return s.st.RestorePlanTask(uid, id, planUserActor) }))
-	u("POST /plan/tasks/{id}/purge", s.planTaskAction(s.st.PurgePlanTask))
-	u("POST /plan/bin/empty", s.planBinEmpty)
-	u("GET /plan/projects", s.planProjectsPage)
-	u("POST /plan/projects", s.planProjectCreate)
-	u("POST /plan/projects/{pid}", s.planProjectUpdate)
-	u("POST /plan/projects/{pid}/delete", s.planProjectDelete)
-	u("GET /plan/settings", s.planSettingsPage)
-	u("POST /plan/settings", s.planSwitch)
+	// What every chat keeps: its memory, its note, its tasks, its tool servers
+	// and its alarm.
+	u("GET /t/{id}/memory", s.chatMemory)
+	u("GET /t/{id}/memory/things", s.chatMemoryThings)
+	u("GET /t/{id}/memory/things/{eid}", s.chatMemoryThing)
+	u("GET /t/{id}/memory/graph", s.chatMemoryGraph)
+	u("POST /t/{id}/memory/clear", s.chatMemoryClear)
+	u("POST /t/{id}/memory/{mid}/delete", s.chatMemoryDelete)
+	u("POST /t/{id}/mcp", s.threadMCPCreate)
+	u("POST /t/{id}/mcp/{sid}", s.threadMCPAction)
+	u("GET /t/{id}/chips", s.threadChips)
+	u("POST /t/{id}/note", s.noteSave)
+	u("POST /t/{id}/tasks", s.taskCreate)
+	u("POST /t/{id}/tasks/clear", s.tasksClearDone)
+	u("POST /t/{id}/tasks/{tid}", s.taskAction)
+	u("POST /t/{id}/alarm", s.alarmSave)
+	u("POST /t/{id}/alarm/off", s.alarmOff)
+	u("POST /t/{id}/alarm/pause", s.alarmPause)
+	u("POST /t/{id}/alarm/run", s.alarmRun)
 
 	u("GET /feed", s.feedPage)
 	u("POST /feed", s.feedCreate)
@@ -367,7 +294,6 @@ func (s *Server) Handler() http.Handler {
 	u("GET /feed/p/{id}/edit", s.feedEdit)
 	u("GET /feed/p/{id}/picture.svg", s.feedPicture)
 	u("POST /feed/p/{id}", s.feedUpdate)
-	u("POST /feed/p/{id}/share", s.feedShare)
 	u("POST /feed/p/{id}/keep", s.feedKeep)
 	u("POST /feed/p/{id}/delete", s.feedDelete)
 	u("POST /feed/p/{id}/restore", s.feedRestore)
@@ -377,9 +303,7 @@ func (s *Server) Handler() http.Handler {
 	u("POST /feed/settings", s.feedSwitch)
 	u("POST /feed/settings/keep", s.feedKeepSave)
 	u("POST /feed/settings/models", s.feedModelsSave)
-	u("POST /feed/settings/models/add", s.feedModelAdd)
 	u("GET /feed/p/{id}/media", s.feedMedia)
-	u("POST /memory/settings/model/add", s.memoryModelAdd)
 
 	u("GET /help", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/help/guide", http.StatusSeeOther) })
 	u("GET /help/{doc}", s.helpPage)
@@ -394,17 +318,6 @@ func (s *Server) Handler() http.Handler {
 	u("POST /settings/timezone", s.saveTimezone)
 	u("POST /settings/display", s.saveDisplay)
 	u("POST /settings/logout-all", s.logoutEverywhere)
-	u("POST /settings/providers", s.userProviderCreate)
-	u("POST /settings/providers/{pid}/delete", s.userProviderDelete)
-	u("POST /settings/providers/{pid}/toggle", s.userProviderToggle)
-	u("POST /settings/providers/{pid}/models", s.userModelCreate)
-	u("POST /settings/providers/{pid}/discover", s.userProviderDiscover)
-	u("POST /settings/providers/{pid}/models/bulk", s.userModelsBulk)
-	u("POST /settings/models/{mid}/delete", s.userModelDelete)
-	u("POST /settings/models/{mid}/toggle", s.userModelToggle)
-	u("POST /settings/models/{mid}/vision", s.userModelVision)
-	u("POST /settings/models/{mid}/kind", s.userModelKind)
-	u("POST /settings/models/{mid}/voice", s.userModelVoice)
 	u("POST /settings/mcp", s.mcpCreate)
 	u("POST /settings/mcp/{sid}/delete", s.mcpDelete)
 	u("POST /settings/mcp/{sid}/toggle", s.mcpToggle)
@@ -415,38 +328,28 @@ func (s *Server) Handler() http.Handler {
 	u("POST /settings/push/test", s.pushTest)
 	u("POST /settings/push/kinds", s.pushKindsSave)
 
-	// admins
-	a := func(p string, h http.HandlerFunc) { mux.Handle(p, s.requireUser(s.requireAdmin(h))) }
-	a("GET /admin", func(w http.ResponseWriter, r *http.Request) {
+	// the Server pages: providers, usage, settings
+	u("GET /admin", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/providers", http.StatusSeeOther)
 	})
-	a("GET /admin/providers", s.adminProviders)
-	a("POST /admin/providers", s.adminProviderCreate)
-	a("POST /admin/providers/{pid}/delete", s.adminProviderDelete)
-	a("POST /admin/providers/{pid}/toggle", s.adminProviderToggle)
-	a("POST /admin/providers/{pid}/models", s.adminModelCreate)
-	a("POST /admin/providers/{pid}/discover", s.adminProviderDiscover)
-	a("POST /admin/providers/{pid}/models/bulk", s.adminModelsBulk)
-	a("POST /admin/models/{mid}/delete", s.adminModelDelete)
-	a("POST /admin/models/{mid}/toggle", s.adminModelToggle)
-	a("POST /admin/models/{mid}/vision", s.adminModelVision)
-	a("POST /admin/models/{mid}/kind", s.adminModelKind)
-	a("POST /admin/models/{mid}/voice", s.adminModelVoice)
-	a("GET /admin/users", s.adminUsers)
-	a("POST /admin/users", s.adminUserCreate)
-	a("POST /admin/users/{uid}/quota", s.adminUserQuota)
-	a("POST /admin/users/{uid}/toggle-disabled", s.adminUserToggleDisabled)
-	a("POST /admin/users/{uid}/toggle-admin", s.adminUserToggleAdmin)
-	a("POST /admin/users/{uid}/password", s.adminUserPassword)
-	a("POST /admin/users/{uid}/delete", s.adminUserDelete)
-	a("GET /admin/usage", s.adminUsage)
-	a("GET /admin/audit", s.adminAudit)
-	a("GET /admin/settings", s.adminSettings)
-	a("POST /admin/settings", s.adminSettingsSave)
-	a("POST /admin/settings/embed-test", s.adminEmbedTest)
-	a("POST /admin/backup", s.adminBackupNow)
-	a("POST /admin/users/{uid}/username", s.adminUserRename)
-	a("POST /feed/p/{id}/unshare", s.feedUnshare)
+	u("GET /admin/providers", s.adminProviders)
+	u("POST /admin/providers", s.adminProviderCreate)
+	u("POST /admin/providers/{pid}/delete", s.adminProviderDelete)
+	u("POST /admin/providers/{pid}/toggle", s.adminProviderToggle)
+	u("POST /admin/providers/{pid}/models", s.adminModelCreate)
+	u("POST /admin/providers/{pid}/discover", s.adminProviderDiscover)
+	u("POST /admin/providers/{pid}/models/bulk", s.adminModelsBulk)
+	u("POST /admin/models/{mid}/delete", s.adminModelDelete)
+	u("POST /admin/models/{mid}/toggle", s.adminModelToggle)
+	u("POST /admin/models/{mid}/vision", s.adminModelVision)
+	u("POST /admin/models/{mid}/kind", s.adminModelKind)
+	u("POST /admin/models/{mid}/voice", s.adminModelVoice)
+	u("GET /admin/usage", s.adminUsage)
+	u("POST /admin/budget", s.adminBudget)
+	u("GET /admin/settings", s.adminSettings)
+	u("POST /admin/settings", s.adminSettingsSave)
+	u("POST /admin/settings/embed-test", s.adminEmbedTest)
+	u("POST /admin/backup", s.adminBackupNow)
 
 	return s.recoverer(s.securityHeaders(mux))
 }
@@ -475,9 +378,8 @@ type threadGroup struct {
 	Items []store.ThreadListItem
 }
 
-// groupThreads buckets chats for the sidebar: Pinned, then the groups the
-// person is in, then their own chats by last activity (UTC days). Archived
-// chats are returned separately.
+// groupThreads buckets chats for the sidebar: Pinned, then the others by
+// last activity (UTC days). Archived chats are returned separately.
 func groupThreads(list []store.ThreadListItem, now time.Time) (groups []threadGroup, archived []store.ThreadListItem) {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	bounds := []struct {
@@ -496,16 +398,11 @@ func groupThreads(list []store.ThreadListItem, now time.Time) (groups []threadGr
 		}
 		groups[len(groups)-1].Items = append(groups[len(groups)-1].Items, t)
 	}
-	// Pinned first, then groups: both lists are in order of activity already,
-	// so two passes keep each section together.
+	// Pinned first: the list is in order of activity already, so two passes
+	// keep the section together.
 	for _, t := range list {
 		if !t.Archived && t.Pinned {
 			add("Pinned", t)
-		}
-	}
-	for _, t := range list {
-		if !t.Archived && !t.Pinned && t.Group {
-			add("Groups", t)
 		}
 	}
 	for _, t := range list {
@@ -513,7 +410,7 @@ func groupThreads(list []store.ThreadListItem, now time.Time) (groups []threadGr
 			archived = append(archived, t)
 			continue
 		}
-		if t.Pinned || t.Group {
+		if t.Pinned {
 			continue
 		}
 		at, _ := time.Parse("2006-01-02 15:04:05", t.UpdatedAt)
@@ -548,19 +445,14 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, page, na
 		data["LocalNow"] = time.Now().In(u.Location()).Format("15:04 on Monday, 2 January")
 		data["CSRF"] = csrfToken(r)
 		data["VapidPublic"] = s.vapidPublic
-		if name == "layout.html" { // full pages get the sidebar's chat list and agents
+		if name == "layout.html" { // full pages get the sidebar's chat list
 			threads, ok := data["Threads"].([]store.ThreadListItem)
 			if !ok {
 				threads, _ = s.st.ListThreadsForUser(u.ID)
 			}
 			data["ThreadGroups"], data["Archived"] = groupThreads(threads, time.Now().UTC())
 			data["HasChats"] = len(threads) > 0
-			agents, _ := s.st.ListAgents(u.ID)
-			data["MyAgents"] = agents
-			sum := countAgents(agents) // the two small numbers next to "Agents"
-			data["AgentsWorking"], data["AgentsTrouble"] = sum.Working, sum.Trouble
-			data["PlanDue"] = s.st.PlanCounts(u.ID, 0, engine.PlanToday(u.Location())).Today // tasks due today or late
-			data["FeedNew"] = s.st.FeedUnread(u.ID, s.feedPublicOn())                        // posts not looked at yet
+			data["FeedNew"] = s.st.FeedUnread(u.ID, s.feedPublicOn()) // posts not looked at yet
 		}
 	}
 	t := s.pages[page]
@@ -678,7 +570,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// housekeeping removes old rows by the limits in Admin → Settings and lets
+// housekeeping removes old rows by the limits in Server → Settings and lets
 // SQLite tidy itself.
 func (s *Server) housekeeping() {
 	st, err := s.st.LoadSettings()
@@ -695,10 +587,8 @@ func (s *Server) housekeeping() {
 	}
 	n, err := s.st.PruneUsage(st.UsageKeepDays)
 	report("usage log", n, err)
-	n, err = s.st.PruneAudit(st.AuditKeepDays)
-	report("audit log", n, err)
-	n, err = s.st.PruneAgentRuns(st.AgentRunsKeep)
-	report("old agent runs", n, err)
+	n, err = s.st.PruneAlarmRuns(st.AlarmRunsKeep)
+	report("old alarm wake-ups", n, err)
 	if err := s.st.Optimize(); err != nil {
 		s.log.Warn("housekeeping: optimize failed", "err", err)
 	}
@@ -710,11 +600,6 @@ func (s *Server) StartJanitor(ctx context.Context) {
 	sweep := func() {
 		s.st.PurgeExpiredSessions()
 		s.logins.sweep()
-		if n, err := s.st.PurgeOldPlanBin(); err != nil {
-			s.log.Warn("plan book bin sweep failed", "err", err)
-		} else if n > 0 {
-			s.log.Info("removed old tasks from Plan Book bins", "count", n)
-		}
 		if n, err := s.st.PurgeOldFeedBin(); err != nil {
 			s.log.Warn("feed bin sweep failed", "err", err)
 		} else if n > 0 {
@@ -735,7 +620,6 @@ func (s *Server) StartJanitor(ctx context.Context) {
 		} else if n > 0 {
 			s.log.Info("removed orphaned uploads", "count", n)
 		}
-		s.planReminders(time.Now())
 		s.housekeeping()
 		s.autoBackup() // last: it copies the folders the sweeps above just tidied
 	}

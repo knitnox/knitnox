@@ -27,9 +27,9 @@ import (
 // "pending"; the file is made in the background and the open Feed pages are
 // told when it is ready, so nobody waits for a slow model.
 //
-// Which model is used is the owner's choice on the Feed settings page: their
-// own, or the one the admin shares. Media made with a shared model counts
-// toward a daily limit per person, set by the admin.
+// Which model is used is the owner's choice on the Feed settings page: one
+// they picked, or the first of its kind. What is made counts toward a daily
+// limit (Server → Settings).
 //
 // A picture asked for by the AI or an agent is looked at once by the run's own
 // model, when that model can see images: if it does not show what was asked
@@ -106,11 +106,10 @@ func (e *Engine) CreateFeedPost(userID int64, in store.FeedPostInput, by store.F
 		if m == nil {
 			return 0, fmt.Errorf("no model is set up to make a %s; choose one on the Feed settings page", word)
 		}
-		in.MediaShared = p.IsGlobal()
-		if in.MediaShared { // one limit for the Feed and for chats (chatmedia.go)
-			if err := e.mediaLimitLeft(userID); err != nil {
-				return 0, err
-			}
+		_ = p
+		in.MediaShared = true
+		if err := e.mediaLimitLeft(userID); err != nil { // one limit for the Feed and for chats (chatmedia.go)
+			return 0, err
 		}
 	}
 	id, err := e.st.CreateFeedPost(userID, in, by)
@@ -194,7 +193,7 @@ func (e *Engine) makeFeedMedia(userID, postID int64, kind, prompt string, checkM
 		fail(errors.New("the model is not set up any more"))
 		return
 	}
-	req := llm.MediaRequest{BaseURL: p.BaseURL, APIKey: p.APIKey, Model: m.Name, Prompt: prompt, UserURL: !p.IsGlobal()}
+	req := llm.MediaRequest{BaseURL: p.BaseURL, APIKey: p.APIKey, Model: m.Name, Prompt: prompt}
 	make := func() (*llm.Media, error) {
 		switch kind {
 		case store.MediaImage:
@@ -256,7 +255,7 @@ func (e *Engine) reviewImage(ctx context.Context, userID, threadID, modelID int6
 	if err != nil || !p.Enabled {
 		return ""
 	}
-	if p.IsGlobal() && e.checkQuota(userID) != nil {
+	if e.checkQuota(userID) != nil {
 		return ""
 	}
 	msgs := []llm.Message{
@@ -265,12 +264,12 @@ func (e *Engine) reviewImage(ctx context.Context, userID, threadID, modelID int6
 	}
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	res, err := llm.Complete(cctx, llm.Request{BaseURL: p.BaseURL, APIKey: p.APIKey, Model: m.Name, Messages: msgs, UserURL: !p.IsGlobal()})
+	res, err := llm.Complete(cctx, llm.Request{BaseURL: p.BaseURL, APIKey: p.APIKey, Model: m.Name, Messages: msgs})
 	if err != nil {
 		e.log.Warn("feed picture check failed", "err", err)
 		return ""
 	}
-	entry := store.UsageEntry{UserID: userID, ThreadID: threadID, ProviderID: p.ID, ModelName: m.Name, Kind: "feed-check", Billable: p.IsGlobal()}
+	entry := store.UsageEntry{UserID: userID, ThreadID: threadID, ProviderID: p.ID, ModelName: m.Name, Kind: "feed-check", Billable: true}
 	if res.Usage != nil {
 		entry.PromptTokens, entry.CompletionTokens = res.Usage.PromptTokens, res.Usage.CompletionTokens
 	} else {

@@ -2,10 +2,9 @@ package store
 
 import "strconv"
 
-// Settings are admin-tunable values stored in the settings table.
+// Settings are the values of the Server page, stored in the settings table.
 // Add a new one by adding a field, a default, and a line in Load/Save.
 type Settings struct {
-	AllowSignup            bool
 	QueueMax               int     // pending messages per thread
 	AgentMaxSteps          int     // LLM <-> tool round trips per turn
 	ToolMaxRetries         int     // retries for one failing MCP call
@@ -18,34 +17,27 @@ type Settings struct {
 	MaxParallelRuns        int // generations running at once across all chats (0 = unlimited)
 	ApprovalTimeoutMin     int // minutes a tool call waits for approval before it is denied
 	LLMIdleSeconds         int // a model call is given up after this long without data (0 = never)
-	RunMaxMinutes          int // a reply or agent run is stopped after this long (0 = never)
+	RunMaxMinutes          int // a reply or alarm wake-up is stopped after this long (0 = never)
 	BackupEveryHours       int // automatic backups (0 = off)
 	BackupKeep             int // how many automatic backups are kept
 	// Housekeeping: old rows the hourly clean-up removes (0 = keep for ever).
 	UsageKeepDays int // usage log
-	AuditKeepDays int // audit log
-	AgentRunsKeep int // finished runs kept per agent
-	// New accounts made by signing up get this allowance (0 = no limit).
-	SignupTokenLimit int64
-	SignupPeriod     string // daily | monthly
-	// Refuse this server's own machine and local network to users' own providers and tool servers.
+	AlarmRunsKeep int // finished alarm wake-ups kept per chat
+	// Refuse this server's own machine and local network to tool servers.
 	BlockPrivateURLs bool
-	// Long-term memory: the embedding model that powers "smart search" for
-	// everyone who has not set their own. Provider 0 or an empty model = off.
+	// Memory: the embedding model that powers "smart search". Provider 0 or an
+	// empty model = off.
 	EmbedProviderID int64
 	EmbedModel      string
 	EmbedDimensions int // 0 = the model's own size
-	// Feed: may people share posts with everyone on this server?
-	FeedPublic bool
-	// Pictures, recordings and videos one person may have made per day with the server's models (0 = no limit).
+	// Pictures, recordings and videos that may be made per day (0 = no limit).
 	FeedMediaDaily int
-	// Read-only links: may people show a personal chat to anyone who has its link, without an account?
+	// Read-only links: may a chat be shown to anyone who has its link, without an account?
 	ShareLinks bool
 }
 
 func DefaultSettings() Settings {
 	return Settings{
-		AllowSignup:            false, // the first account can always be made; after that an admin opens sign-up or creates accounts
 		QueueMax:               10,
 		AgentMaxSteps:          10,
 		ToolMaxRetries:         2,
@@ -61,10 +53,7 @@ func DefaultSettings() Settings {
 		BackupEveryHours:       24,
 		BackupKeep:             7,
 		UsageKeepDays:          730,
-		AuditKeepDays:          730,
-		AgentRunsKeep:          300,
-		SignupPeriod:           "monthly",
-		FeedPublic:             true,
+		AlarmRunsKeep:          300,
 		FeedMediaDaily:         20,
 		ShareLinks:             true,
 	}
@@ -89,8 +78,6 @@ func (s *Store) LoadSettings() (Settings, error) {
 			return def
 		}
 		switch k {
-		case "allow_signup":
-			st.AllowSignup = v == "1"
 		case "queue_max":
 			st.QueueMax = atoi(st.QueueMax)
 		case "agent_max_steps":
@@ -125,26 +112,14 @@ func (s *Store) LoadSettings() (Settings, error) {
 			st.BackupKeep = atoi(st.BackupKeep)
 		case "usage_keep_days":
 			st.UsageKeepDays = atoi(st.UsageKeepDays)
-		case "audit_keep_days":
-			st.AuditKeepDays = atoi(st.AuditKeepDays)
 		case "agent_runs_keep":
-			st.AgentRunsKeep = atoi(st.AgentRunsKeep)
-		case "signup_token_limit":
-			if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-				st.SignupTokenLimit = n
-			}
-		case "signup_period":
-			if v == "daily" || v == "monthly" {
-				st.SignupPeriod = v
-			}
+			st.AlarmRunsKeep = atoi(st.AlarmRunsKeep)
 		case "block_private_urls":
 			st.BlockPrivateURLs = v == "1"
 		case "embed_provider_id":
 			st.EmbedProviderID = int64(atoi(0))
 		case "embed_model":
 			st.EmbedModel = v
-		case "feed_public":
-			st.FeedPublic = v == "1"
 		case "share_links":
 			st.ShareLinks = v == "1"
 		case "feed_media_daily":
@@ -158,7 +133,6 @@ func (s *Store) LoadSettings() (Settings, error) {
 
 func (s *Store) SaveSettings(st Settings) error {
 	vals := map[string]string{
-		"allow_signup":             strconv.Itoa(b2i(st.AllowSignup)),
 		"queue_max":                strconv.Itoa(st.QueueMax),
 		"agent_max_steps":          strconv.Itoa(st.AgentMaxSteps),
 		"tool_max_retries":         strconv.Itoa(st.ToolMaxRetries),
@@ -175,15 +149,11 @@ func (s *Store) SaveSettings(st Settings) error {
 		"backup_every_hours":       strconv.Itoa(st.BackupEveryHours),
 		"backup_keep":              strconv.Itoa(st.BackupKeep),
 		"usage_keep_days":          strconv.Itoa(st.UsageKeepDays),
-		"audit_keep_days":          strconv.Itoa(st.AuditKeepDays),
-		"agent_runs_keep":          strconv.Itoa(st.AgentRunsKeep),
-		"signup_token_limit":       strconv.FormatInt(st.SignupTokenLimit, 10),
-		"signup_period":            st.SignupPeriod,
+		"agent_runs_keep":          strconv.Itoa(st.AlarmRunsKeep),
 		"block_private_urls":       strconv.Itoa(b2i(st.BlockPrivateURLs)),
 		"embed_provider_id":        strconv.FormatInt(st.EmbedProviderID, 10),
 		"embed_model":              st.EmbedModel,
 		"embed_dimensions":         strconv.Itoa(st.EmbedDimensions),
-		"feed_public":              strconv.Itoa(b2i(st.FeedPublic)),
 		"feed_media_daily":         strconv.Itoa(st.FeedMediaDaily),
 		"share_links":              strconv.Itoa(b2i(st.ShareLinks)),
 	}

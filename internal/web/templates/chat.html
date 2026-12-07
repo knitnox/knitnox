@@ -6,77 +6,34 @@
 
   <main class="main" id="main" tabindex="-1">
   {{if .Thread}}
-    <div class="chat" id="chat" data-thread="{{.Thread.ID}}" data-max-files="{{.MaxFiles}}" data-owner="{{if eq .Role "owner"}}1{{else}}0{{end}}" data-thinking="{{if .ShowThinking}}1{{else}}0{{end}}">
+    <div class="chat" id="chat" data-thread="{{.Thread.ID}}" data-max-files="{{.MaxFiles}}" data-thinking="{{if .ShowThinking}}1{{else}}0{{end}}">
       <header class="topbar">
         <button class="icon-btn only-mobile" type="button" data-toggle-sidebar aria-label="Open menu">{{template "i-panel"}}</button>
         <div class="topbar-title">
           <h1 id="thread-title">{{.Thread.Title}}</h1>
           <div class="topbar-meta">
-            {{if and (eq .Role "owner") (not .Agent)}}<button type="button" class="meta-item meta-link meta-model" hx-get="/t/{{.Thread.ID}}/panel" hx-target="#panel" hx-swap="innerHTML show:#model-field:top" title="{{if .Group}}The model that answers everyone in this group. Click to change it.{{else}}The model that answers in this chat. Click to change it.{{end}}">{{template "i-cpu"}}<span class="mono">{{.ModelName}}</span>{{template "i-chevron-down"}}</button>
-            {{else}}<span class="meta-item"{{if .Group}} title="The model that answers everyone in this group. Its admin can change it."{{end}}>{{template "i-cpu"}}<span class="mono">{{.ModelName}}</span></span>{{end}}
-            {{if .Agent}}
-            <span class="meta-item">{{template "i-clock"}}{{schedule .Agent.ScheduleMinutes}}{{if and .Agent.Enabled .Agent.NextRunAt}}<span class="hide-sm"> · next {{short .Agent.NextRunAt}} UTC</span>{{end}}</span>
-            <span class="meta-item">{{template "i-list"}}{{.OpenTasks}} open task{{if ne .OpenTasks 1}}s{{end}}</span>
-            {{if not .Agent.Enabled}}<span class="meta-item is-warn" title="No scheduled runs. Switch it on under Tasks &amp; settings → Setup.">{{template "i-power"}}Paused</span>{{end}}
-            {{if .AgentLimit}}<span class="meta-item is-warn" title="It made all {{.Agent.DailyRuns}} automatic runs allowed today, so scheduled runs wait until midnight UTC. Raise the limit under Tasks &amp; settings → Setup → Limits, or press Run now.">{{template "i-alert"}}Daily limit reached</span>{{end}}
-            {{end}}
-            {{if .ConnectedCount}}<span class="meta-item">{{template "i-bot"}}{{.ConnectedCount}} agent{{if ne .ConnectedCount 1}}s{{end}} connected</span>{{end}}
-            {{if .Group}}
-            <span class="meta-item" title="A group: everyone in it writes here, and the AI answers one message at a time">{{template "i-users"}}Group<span class="hide-sm"> · {{len .Members}} {{if eq (len .Members) 1}}person{{else}}people{{end}}</span></span>
-            <a class="meta-item meta-link" href="/t/{{.Thread.ID}}/memory" title="What the AI keeps for this group. Everyone in the group can read it.">{{template "i-brain"}}{{if .GroupMemoryOn}}Memory{{else}}Memory off{{end}}</a>
-            {{if .GroupServers}}<span class="meta-item hide-sm" title="Tool servers that belong to this group">{{template "i-plug"}}{{.GroupServers}} tool server{{if ne .GroupServers 1}}s{{end}}</span>{{end}}
-            {{end}}
-            {{if .GroupsOn}}<span class="meta-item" title="The AI in this chat can read the memory and the latest messages of the groups you connected. Change it under Tools.">{{template "i-users"}}{{.GroupsOn}} group{{if ne .GroupsOn 1}}s{{end}} connected</span>{{end}}
+            <button type="button" class="meta-item meta-link meta-model" hx-get="/t/{{.Thread.ID}}/panel" hx-target="#panel" hx-swap="innerHTML show:#model-field:top" title="The model that answers in this chat. Click to change it.">{{template "i-cpu"}}<span class="mono">{{.ModelName}}</span>{{template "i-chevron-down"}}</button>
+            <span class="chips-live" id="chat-chips">{{template "chat-chips" .}}</span>
             {{if .Shared}}<span class="meta-item" title="Anyone who has the link can read this chat. Open Share to update or stop it.">{{template "i-link"}}Link shared</span>{{end}}
-            {{if eq .Role "viewer"}}<span class="meta-item">{{template "i-eye"}}Read only</span>{{end}}
             <span class="meta-item ctx" id="ctx-meter" title="How full the AI's reading space is. When it fills up, older messages are summarised automatically."
                   data-pct="{{.ContextPct}}">{{template "i-gauge"}}<span class="ctx-bar"><i></i></span><span class="ctx-text">{{.ContextPct}}%</span></span>
           </div>
         </div>
-        {{if .Agent}}
-        <button class="btn ghost" hx-post="/agents/{{.Agent.ID}}/run" hx-swap="none" title="Start a run now">{{template "i-arrow-up"}}<span class="hide-sm">Run now</span></button>
-        <button id="panel-toggle" class="btn ghost" hx-get="/agents/{{.Agent.ID}}/panel" hx-target="#panel" hx-swap="innerHTML">
-          {{template "i-list"}}<span class="hide-sm">Tasks &amp; settings</span>
+        <button id="panel-toggle" class="btn ghost" hx-get="/t/{{.Thread.ID}}/panel" hx-target="#panel" hx-swap="innerHTML"
+                title="This chat's note, tasks, alarm, memory, sharing and settings">
+          {{template "i-note"}}<span class="hide-sm">Note &amp; alarm</span>
         </button>
-        {{else}}
-        {{if and (eq .Role "owner") (not .Group)}}
-        <details class="row-menu top-menu agent-menu">
-          <summary class="btn ghost" title="Connect your background agents to this chat">{{template "i-bot"}}<span class="hide-sm">Agents</span>{{if .ConnectedCount}}<span class="badge">{{.ConnectedCount}}</span>{{end}}</summary>
-          <div class="menu" role="menu">
-            <div class="menu-head"><b>Agents</b><button type="button" class="menu-close" data-close-menu aria-label="Close">{{template "i-x"}}</button></div>
-            <p class="menu-note">Tick an agent to connect it. The AI in this chat can then give it tasks, start it and read its results. Just ask, e.g. “ask Inbox helper to reply to Sam”.</p>
-            {{range .Agents}}
-            <button type="button" role="menuitemcheckbox" aria-checked="{{.Connected}}" hx-post="/t/{{$.Thread.ID}}/agents/{{.ID}}" hx-swap="none">
-              <span class="menu-tick">{{if .Connected}}{{template "i-check"}}{{end}}</span><span class="grow">{{.Name}}</span>{{if not .Enabled}}<small class="muted">paused</small>{{end}}
-            </button>
-            {{else}}
-            <p class="menu-note"><b>You have no agents yet.</b></p>
-            {{end}}
-            <div class="menu-sep"></div>
-            <a href="/agents" role="menuitem">{{template "i-plus"}}Create or manage agents</a>
-          </div>
-        </details>
-        {{end}}
-        <button id="panel-toggle" class="btn ghost" hx-get="/t/{{.Thread.ID}}/panel" hx-target="#panel" hx-swap="innerHTML">
-          {{if not .Group}}{{template "i-link"}}<span class="hide-sm">Share</span>{{else if eq .Role "owner"}}{{template "i-user-plus"}}<span class="hide-sm">People</span>{{else}}{{template "i-users"}}<span class="hide-sm">Members</span>{{end}}
-        </button>
-        {{end}}
         <details class="row-menu top-menu">
           <summary class="icon-btn" aria-label="Chat options">{{template "i-more"}}</summary>
           <div class="menu" role="menu">
-            {{if .Agent}}<a href="/agents" role="menuitem">{{template "i-bot"}}All agents</a>{{else}}
-            {{if eq .Role "owner"}}<button type="button" data-rename="{{.Thread.ID}}">{{template "i-pencil"}}Rename</button>{{end}}
+            <button type="button" data-rename="{{.Thread.ID}}">{{template "i-pencil"}}Rename</button>
             <button type="button" data-flag="/t/{{.Thread.ID}}/flag" data-flag-name="pinned" data-on="{{if .Pinned}}0{{else}}1{{end}}">{{template "i-pin"}}{{if .Pinned}}Unpin{{else}}Pin{{end}}</button>
             <button type="button" data-flag="/t/{{.Thread.ID}}/flag" data-flag-name="archived" data-on="{{if .Archived}}0{{else}}1{{end}}">{{template "i-archive"}}{{if .Archived}}Unarchive{{else}}Archive{{end}}</button>
-            {{end}}
+            <a href="/t/{{.Thread.ID}}/memory" role="menuitem">{{template "i-brain"}}Memory of this chat</a>
             <a href="/t/{{.Thread.ID}}/export" role="menuitem">{{template "i-download"}}Export as Markdown</a>
             <a href="/t/{{.Thread.ID}}/export?format=json" role="menuitem">{{template "i-code"}}Export as JSON</a>
             <div class="menu-sep"></div>
-            {{if eq .Role "owner"}}
-            <button type="button" class="danger-text" data-delete="/t/{{.Thread.ID}}/delete" data-name="{{.Thread.Title}}">{{template "i-trash"}}{{if .Agent}}Delete agent{{else if .Group}}Delete group{{else}}Delete chat{{end}}</button>
-            {{else}}
-            <button type="button" class="danger-text" data-leave="/t/{{.Thread.ID}}/leave" data-name="{{.Thread.Title}}">{{template "i-logout"}}Leave group</button>
-            {{end}}
+            <button type="button" class="danger-text" data-delete="/t/{{.Thread.ID}}/delete" data-name="{{.Thread.Title}}">{{template "i-trash"}}Delete chat</button>
           </div>
         </details>
       </header>
@@ -92,31 +49,25 @@
           <audio controls preload="none" aria-label="The answer read aloud"></audio>
           <button type="button" class="icon-btn sm" data-reader-close aria-label="Stop reading and close" title="Close">{{template "i-x"}}</button>
         </div>
-        {{if .CanWrite}}
         <form class="composer" id="composer" autocomplete="off" data-vision="{{.Vision}}">
           <div class="composer-card" data-dropzone>
             <div class="att-tray" hidden></div>
-            <textarea name="content" id="input" rows="2" placeholder="{{if .Agent}}Give {{.Agent.Name}} an instruction: it starts a new run…{{else if .Group}}Message the group…{{else}}Message Knitnox…{{end}}" aria-label="Message"></textarea>
+            <textarea name="content" id="input" rows="2" placeholder="Message Knitnox…" aria-label="Message"></textarea>
             <div class="composer-bar">
               <button type="button" class="tool-pill" data-attach aria-label="Attach images or files" title="Attach images, PDFs or text files">{{template "i-paperclip"}}<span class="hide-sm">Attach</span></button>
               <input type="file" class="file-input" accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.txt,.md,.markdown,.csv,.json,.xml,.html,.yaml,.yml,.toml,.log,.go,.py,.js,.ts,.tsx,.jsx,.java,.c,.h,.cpp,.cs,.rs,.rb,.php,.sh,.sql,.css,.swift,.kt" multiple hidden>
-              {{if and (eq .Role "owner") (not .Agent)}}
               <details class="row-menu tools-pick opens-up">
-                <summary class="tool-pill" title="Choose what the AI may use in this {{if .Group}}group{{else}}chat{{end}}">{{template "i-wrench"}}<span class="hide-sm">Tools</span><span class="badge" id="tools-count"{{if not .ToolsOff}} hidden{{end}}>{{.ToolsOff}} off</span></summary>
-                <div class="menu" id="tools-body" role="menu" aria-label="Tools for this {{if .Group}}group{{else}}chat{{end}}">{{template "tools-body" .}}</div>
+                <summary class="tool-pill" title="Choose what the AI may use in this chat">{{template "i-wrench"}}<span class="hide-sm">Tools</span><span class="badge" id="tools-count"{{if not .ToolsOff}} hidden{{end}}>{{.ToolsOff}} off</span></summary>
+                <div class="menu" id="tools-body" role="menu" aria-label="Tools for this chat">{{template "tools-body" .}}</div>
               </details>
-              {{end}}
               <span class="queue-info" id="queue-info" aria-live="polite"></span>
               <span class="grow"></span>
               <button type="button" id="stop" class="send-btn stop" hidden aria-label="Stop generating" title="Stop">{{template "i-stop"}}</button>
               <button type="submit" class="send-btn" aria-label="Send" title="Send" disabled>{{template "i-arrow-up"}}</button>
             </div>
           </div>
-          <p class="composer-foot"><span class="hide-touch">Enter to send · Shift+Enter for a new line · </span>{{if .Agent}}Each instruction starts a fresh run.{{else}}AI can make mistakes.{{end}}</p>
+          <p class="composer-foot"><span class="hide-touch">Enter to send · Shift+Enter for a new line · </span>AI can make mistakes.</p>
         </form>
-        {{else}}
-        <p class="read-only-note">{{template "i-eye"}} You can read this group but not post.</p>
-        {{end}}
       </div>
     </div>
   {{else}}
@@ -134,14 +85,11 @@
         </div>
 
         {{if .ModelOptions}}
-        {{if .Taken.Group}}
-        <div class="notice taken-note" role="status">{{template "i-users"}}<span>This new chat is yours alone, and it is connected to the group <b>{{.Taken.Title}}</b>: the AI can read that group's memory and latest messages, and it can use your own tools. Say below what to do{{if .Taken.Draft}} with the message{{end}}, for example “post this to my feed”.</span></div>
-        {{end}}
         <form class="composer" id="home-form" method="post" action="/t" enctype="multipart/form-data" autocomplete="off" data-max-files="{{.MaxFiles}}">
           <input type="hidden" name="_csrf" value="{{.CSRF}}">
           <div class="composer-card tall" data-dropzone>
             <div class="att-tray" hidden></div>
-            <textarea name="content" id="home-input" rows="3" placeholder="Ask anything, or drop a file here…" aria-label="Message"{{if .Taken.Draft}} data-caret-end{{end}}>{{.Taken.Draft}}</textarea>
+            <textarea name="content" id="home-input" rows="3" placeholder="Ask anything, or drop a file here…" aria-label="Message"></textarea>
             <div class="composer-bar">
               <button type="button" class="tool-pill" data-attach aria-label="Attach images or files" title="Attach images, PDFs or text files">{{template "i-paperclip"}}<span class="hide-sm">Attach</span></button>
               <input type="file" class="file-input" accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.txt,.md,.markdown,.csv,.json,.xml,.html,.yaml,.yml,.toml,.log,.go,.py,.js,.ts,.tsx,.jsx,.java,.c,.h,.cpp,.cs,.rs,.rb,.php,.sh,.sql,.css,.swift,.kt" multiple hidden>
@@ -149,13 +97,13 @@
                 {{template "i-cpu"}}
                 <select name="model_id" id="model-select" aria-label="Model">
                   {{range .ModelOptions}}
-                  <option value="{{.ModelID}}" data-vision="{{.Vision}}" {{if eq .ModelID $.DefaultModel}}selected{{end}}>{{.ModelName}}{{if .Personal}} · your key{{end}}</option>
+                  <option value="{{.ModelID}}" data-vision="{{.Vision}}" {{if eq .ModelID $.DefaultModel}}selected{{end}}>{{.ModelName}}</option>
                   {{end}}
                 </select>
                 {{template "i-chevron-down"}}
               </label>
               <details class="row-menu tools-pick">
-                <summary class="tool-pill" title="Choose what the AI may use in this chat">{{template "i-wrench"}}<span class="hide-sm">Tools</span><span class="badge" data-tools-count hidden></span>{{if .GroupsOn}}<span class="badge">{{.GroupsOn}} group{{if ne .GroupsOn 1}}s{{end}}</span>{{end}}</summary>
+                <summary class="tool-pill" title="Choose what the AI may use in this chat">{{template "i-wrench"}}<span class="hide-sm">Tools</span><span class="badge" data-tools-count hidden></span></summary>
                 <div class="menu" role="group" aria-label="Tools for this chat">
                   <input type="hidden" name="tools_menu" value="1">
                   <div class="menu-head"><b>Tools</b><button type="button" class="menu-close" data-close-menu aria-label="Close">{{template "i-x"}}</button></div>
@@ -168,30 +116,10 @@
                   {{end}}
                   {{end}}
                   {{if not .ToolServers}}<p class="menu-note">No tool servers yet. They let the AI search, read mail or use your own services.</p>{{end}}
-                  {{if .ToolGroups}}
-                  <div class="menu-sep"></div>
-                  <div class="menu-label">Your groups</div>
-                  <p class="menu-note">Tick a group and the AI in this chat can read its memory and latest messages. It cannot write there.</p>
-                  {{range .ToolGroups}}
-                  <label class="tool-row"><input type="checkbox" class="switch-input" name="tool_on" value="{{.Key}}" data-group{{if .On}} checked{{end}}><span class="switch{{if .On}} is-on{{end}}" aria-hidden="true"></span><span class="grow"><span>{{.Name}}</span><small>{{.Hint}}</small></span></label>
-                  {{end}}
-                  {{end}}
                   <div class="menu-sep"></div>
                   <a href="/settings#mcp" role="menuitem">{{template "i-plug"}}Add or manage tool servers</a>
                 </div>
               </details>
-              {{if .Agents}}
-              <details class="row-menu agent-pick">
-                <summary class="tool-pill" title="Connect your background agents to this chat">{{template "i-bot"}}<span class="hide-sm">Agents</span><span class="badge" data-agent-count hidden></span></summary>
-                <div class="menu" role="group" aria-label="Agents to connect">
-                  <div class="menu-head"><b>Agents</b><button type="button" class="menu-close" data-close-menu aria-label="Close">{{template "i-x"}}</button></div>
-                  <p class="menu-note">Tick the agents this chat should work with. The AI can then give them tasks, start them and read their results.</p>
-                  {{range .Agents}}
-                  <label class="check"><input type="checkbox" name="agent" value="{{.ID}}"><span>{{.Name}}{{if not .Enabled}} <small>paused</small>{{end}}{{if .Description}}<small>{{.Description}}</small>{{end}}</span></label>
-                  {{end}}
-                </div>
-              </details>
-              {{end}}
               <span class="grow"></span>
               <button type="submit" class="send-btn" aria-label="Start chat" title="Send" disabled>{{template "i-arrow-up"}}</button>
             </div>
@@ -213,14 +141,12 @@
         <div class="empty-card">
           <div class="empty-icon">{{template "i-server"}}</div>
           <p>No models are available yet</p>
-          {{if .Me.IsAdmin}}<span>Knitnox needs an AI model before you can chat. It takes about a minute.</span>
+          <span>Knitnox needs an AI model before you can chat. It takes about a minute.</span>
           <a class="btn primary" href="/admin/providers">{{template "i-plus"}}Add an AI provider</a>
-          {{else}}<span>Ask an admin to add one, or use your own key.</span>
-          <a class="btn primary" href="/settings#keys">{{template "i-key"}}Add my own API key</a>{{end}}
         </div>
         {{end}}
 
-        {{if and (not .StartHidden) (not (and .ModelOptions .HasChats .HasTools .Agents))}}
+        {{if and (not .StartHidden) (not (and .ModelOptions .HasChats .HasTools .HasAlarm))}}
         <section class="start" id="start" aria-labelledby="start-title">
           <header class="start-head">
             <div class="grow"><h2 id="start-title">Getting started</h2><p>Four small steps, in any order. Ticked ones are done.</p></div>
@@ -230,7 +156,7 @@
             <li{{if .ModelOptions}} class="is-done"{{end}}>
               <span class="start-check" aria-hidden="true">{{if .ModelOptions}}{{template "i-check"}}{{else}}1{{end}}</span>
               <span class="grow"><b>Connect an AI model</b><small>Paste the address and key of any OpenAI-compatible provider, once.</small></span>
-              {{if .ModelOptions}}<span class="start-done">Done</span>{{else}}<a class="btn sm" href="{{if .Me.IsAdmin}}/admin/providers{{else}}/settings#keys{{end}}">Add a model</a>{{end}}
+              {{if .ModelOptions}}<span class="start-done">Done</span>{{else}}<a class="btn sm" href="/admin/providers">Add a model</a>{{end}}
             </li>
             <li{{if .HasChats}} class="is-done"{{end}}>
               <span class="start-check" aria-hidden="true">{{if .HasChats}}{{template "i-check"}}{{else}}2{{end}}</span>
@@ -242,10 +168,10 @@
               <span class="grow"><b>Give the AI tools</b><small>Connect a tool server (MCP) so it can search, read mail or use your own services.</small></span>
               {{if .HasTools}}<span class="start-done">Done</span>{{else}}<a class="btn sm" href="/settings#tools">Add tools</a>{{end}}
             </li>
-            <li{{if .Agents}} class="is-done"{{end}}>
-              <span class="start-check" aria-hidden="true">{{if .Agents}}{{template "i-check"}}{{else}}4{{end}}</span>
-              <span class="grow"><b>Create a background agent</b><small>A helper with its own job and to-do list that works while you are away.</small></span>
-              {{if .Agents}}<span class="start-done">Done</span>{{else}}<a class="btn sm" href="/agents/new">Create an agent</a>{{end}}
+            <li{{if .HasAlarm}} class="is-done"{{end}}>
+              <span class="start-check" aria-hidden="true">{{if .HasAlarm}}{{template "i-check"}}{{else}}4{{end}}</span>
+              <span class="grow"><b>Set an alarm in a chat</b><small>Say “every morning at 8, check … and tell me”. The chat then works by itself while you are away, with its own note, tasks and memory.</small></span>
+              {{if .HasAlarm}}<span class="start-done">Done</span>{{end}}
             </li>
           </ol>
         </section>
@@ -272,20 +198,6 @@
 <div id="messages" data-pending="{{.Pending}}" data-running="{{.Running}}" data-waiting="{{.Waiting}}"
      data-oldest="{{.OldestRun}}" data-has-older="{{.HasOlder}}"
      data-context-pct="{{.ContextPct}}" data-context-used="{{.ContextUsed}}" data-context-window="{{.ContextWindow}}">
-  {{with .AgentAlert}}
-  <div class="agent-alert{{if .Failed}} is-error{{end}}" role="status">
-    {{template "i-alert"}}
-    <span><b>{{if .Failed}}The last run failed{{else}}The last run was missing tools{{end}}</b> · {{short .When}} UTC<br>{{.Text}} This note goes away when a run works again.</span>
-    <button type="button" class="btn sm" hx-post="/agents/{{.AgentID}}/run" hx-swap="none">{{template "i-refresh"}}Run again</button>
-  </div>
-  {{end}}
-  {{if .GroupNotice}}
-  <div class="agent-alert" id="group-notice" role="status">
-    {{template "i-users"}}
-    <span><b>This chat is now a group.</b> Chats with several people have become groups, with a memory and tools of their own, and your personal tools are no longer used here. Earlier messages stay as they were: if your Memory, Plan Book or tool servers answered in this chat before, the people in it can still read those answers.</span>
-    <button type="button" class="btn sm" hx-post="/t/{{.Thread.ID}}/notice" hx-target="#group-notice" hx-swap="outerHTML">{{template "i-check"}}OK</button>
-  </div>
-  {{end}}
   {{if .HasOlder}}<button type="button" class="load-earlier" data-load-earlier>{{template "i-chevron-up"}}Load earlier messages</button>{{end}}
   {{if .Thread.Summary}}
   <details class="memory">
@@ -296,59 +208,25 @@
   {{range .Messages}}{{template "message" .}}{{end}}
   {{if not .Messages}}
   <div class="thread-empty">
-    {{if .Agent}}
-    <span class="empty-icon">{{template "i-bot"}}</span>
-    <p><b>{{.Agent.Name}} has not run yet</b></p>
-    <p>Every run shows up here like a chat, so you can see exactly what it did. Give it something to do:</p>
-    <div class="row wrap empty-next">
-      <button type="button" class="btn primary" hx-get="/agents/{{.Agent.ID}}/panel" hx-target="#panel" hx-swap="innerHTML">{{template "i-plus"}}Add its first task</button>
-      <button type="button" class="btn" hx-post="/agents/{{.Agent.ID}}/run" hx-swap="none">{{template "i-arrow-up"}}Run it now</button>
-    </div>
-    <p class="hint">Or type an instruction below. Its tools and schedule are under <b>Tasks &amp; settings</b> at the top.</p>
-    {{else if .Group}}
-    <span class="empty-icon">{{template "i-users"}}</span>
-    <p><b>{{.Thread.Title}} is ready</b></p>
-    <p>Everyone you invite writes here, and the AI answers one message at a time. The group has a memory and tools of its own. Nobody's personal tools are used here.</p>
-    {{if eq .Role "owner"}}
-    <div class="row wrap empty-next">
-      <button type="button" class="btn primary" hx-get="/t/{{.Thread.ID}}/panel" hx-target="#panel" hx-swap="innerHTML">{{template "i-user-plus"}}Invite people</button>
-    </div>
-    {{end}}
-    <p class="hint">Want the AI to use your own Feed, Plan Book or Memory with something said here? Press {{template "i-forward"}} <b>Take to my chat</b> under a message.</p>
-    {{else}}
     <span class="logo xl" aria-hidden="true"></span>
     <p>Send a message to start the conversation.</p>
-    {{end}}
   </div>
   {{end}}
   {{if .Waiting}}<div class="run-note is-wait" id="wait-note">{{template "i-clock"}}<span>Waiting for a free slot. Other chats are being answered first.</span></div>{{end}}
 </div>
 {{end}}
 
-{{/* The inside of the Tools menu of a chat. Needs .Tools, .ToolGroups, .ToolsOff, .ToolServers, .Group, .Thread; .ToolsMidChat for the note about cost. */}}
+{{/* The inside of the Tools menu of a chat. Needs .Tools, .ToolsOff, .ToolServers, .Thread; .ToolsMidChat for the note about cost. */}}
 {{define "tools-body"}}
 {{if .Changed}}<span class="badge" id="tools-count" hx-swap-oob="true"{{if not .ToolsOff}} hidden{{end}}>{{.ToolsOff}} off</span>{{end}}
 <div class="menu-head"><b>Tools</b><button type="button" class="menu-close" data-close-menu aria-label="Close">{{template "i-x"}}</button></div>
-{{if .Group}}<p class="menu-note">What the AI may use <b>in this group</b>. A group uses only what belongs to it: its own memory and its own tool servers. Nobody's personal tools are used here.</p>
-{{else}}<p class="menu-note">What the AI may use <b>in this chat</b>. Switch off what you do not need: answers get cheaper and stay on the point.</p>{{end}}
+<p class="menu-note">What the AI may use <b>in this chat</b>. Switch off what you do not need: answers get cheaper and stay on the point.</p>
 {{if .ToolsMidChat}}<p class="menu-note tools-cost{{if .Changed}} is-fresh{{end}}">{{template "i-clock"}}<span>{{if .Changed}}<b>Changed.</b> {{end}}Changing tools in the middle of a chat makes the <b>next</b> reply a little slower and a little dearer, once: the AI provider has to read the conversation again from the start.</span></p>{{end}}
 {{range .Tools}}{{template "tool-row" (toolIn $.Thread .)}}{{end}}
-{{if .Group}}
-{{if not .ToolServers}}<p class="menu-note">This group has no tool servers yet. They let the AI search the web or call a service for the group.</p>{{end}}
-<div class="menu-sep"></div>
-<button type="button" role="menuitem" hx-get="/t/{{.Thread.ID}}/panel" hx-target="#panel" hx-swap="innerHTML">{{template "i-plug"}}Add or manage the group's tool servers</button>
-<a href="/t/{{.Thread.ID}}/memory" role="menuitem">{{template "i-brain"}}Open the group's memory</a>
-{{else}}
 {{if not .ToolServers}}<p class="menu-note">No tool servers yet. They let the AI search, read mail or use your own services.</p>{{end}}
-{{if .ToolGroups}}
 <div class="menu-sep"></div>
-<div class="menu-label">Your groups</div>
-<p class="menu-note">Connect a group and the AI in this chat can read its memory and latest messages. It cannot write there.</p>
-{{range .ToolGroups}}{{template "tool-row" (toolIn $.Thread .)}}{{end}}
-{{end}}
-<div class="menu-sep"></div>
-<a href="/settings#mcp" role="menuitem">{{template "i-plug"}}Add or manage tool servers</a>
-{{end}}
+<a href="/settings#mcp" role="menuitem">{{template "i-plug"}}Add or manage your tool servers</a>
+<button type="button" role="menuitem" hx-get="/t/{{.Thread.ID}}/panel" hx-target="#panel" hx-swap="innerHTML show:#chat-servers:top">{{template "i-plus"}}Add a tool server only for this chat</button>
 {{end}}
 
 {{/* One switch of the Tools menu. Needs .R (a toolRow) and .Thread. */}}
@@ -386,11 +264,17 @@
 </details>
 {{end}}
 {{if .Working}}<div class="run-note is-working" role="status">{{template "i-wrench"}}<span>Using <b class="mono">{{toolName .Working}}</b>…</span></div>{{end}}
-{{if .HideBody}}{{else if eq .Role "user"}}
-<div class="msg msg-user{{if .Mine}} is-mine{{end}}{{if .Queued}} is-queued{{end}}{{if .Summarised}} is-summarised{{end}}" id="m{{.ID}}" data-run="{{.RunID}}">
-  {{if not .Mine}}<div class="avatar">{{initial .AuthorName}}</div>{{end}}
+{{if .HideBody}}{{else if .Alarm}}
+<div class="msg msg-alarm{{if .Queued}} is-queued{{end}}{{if .Summarised}} is-summarised{{end}}" id="m{{.ID}}" data-run="{{.RunID}}">
+  <details class="alarm-rang">
+    <summary title="Click to read the alarm's prompt">{{template "i-alarm"}}<span><b>{{if .Queued}}The alarm rang: waiting for its turn{{else}}The alarm rang{{end}}</b>{{if .When}} · <time title="{{.WhenFull}}">{{.When}}</time>{{end}}<span class="hide-sm"> · the AI worked by itself, without the earlier messages</span></span>{{template "i-chevron-down"}}</summary>
+    <div class="bubble">{{.Content}}</div>
+  </details>
+  {{if .CanCancel}}<button type="button" class="act" data-cancel="/t/{{.ThreadID}}/runs/{{.RunID}}/cancel" aria-label="Do not start this wake-up" title="Do not start this wake-up">{{template "i-trash"}}</button>{{end}}
+</div>
+{{else if eq .Role "user"}}
+<div class="msg msg-user is-mine{{if .Queued}} is-queued{{end}}{{if .Summarised}} is-summarised{{end}}" id="m{{.ID}}" data-run="{{.RunID}}">
   <div class="msg-main">
-    {{if not .Mine}}<div class="msg-author">{{.AuthorName}}</div>{{end}}
     {{if .Images}}
     <div class="msg-images">
       {{range .Images}}<button type="button" class="img-thumb" data-lightbox="/files/{{.ID}}" aria-label="Open image"><img src="/files/{{.ID}}" alt="{{.OrigName}}" loading="lazy" decoding="async"></button>{{end}}
@@ -418,7 +302,7 @@
       {{if .Content}}<button type="button" class="act" data-copy-msg aria-label="Copy" title="Copy"><span class="ic">{{template "i-copy"}}</span><span class="ic-done">{{template "i-check"}}</span></button>{{end}}
       {{if .CanEdit}}<button type="button" class="act" data-edit-open aria-label="Edit" title="Edit">{{template "i-pencil"}}</button>{{end}}
       {{if .CanCancel}}<button type="button" class="act" data-cancel="/t/{{.ThreadID}}/runs/{{.RunID}}/cancel" aria-label="Remove from queue" title="Remove from queue">{{template "i-trash"}}</button>{{end}}
-      {{template "take-act" .}}
+      
     </div>
   </div>
 </div>
@@ -449,13 +333,11 @@
     <div class="approval" id="approval-{{.ID}}">
       <div class="approval-head">{{template "i-shield"}}<span><span>The AI wants to run <b class="mono">{{.ToolName}}</b></span><small>from the <b>{{.ServerName}}</b> tool server · this may do things outside the chat</small></span></div>
       {{if and .Args (ne .Args "{}")}}<pre><code class="language-json">{{.Args}}</code></pre>{{end}}
-      {{if .CanDecide}}
       <div class="approval-actions">
         <button type="button" class="btn sm" data-approve="/t/{{.ThreadID}}/approvals/{{.ID}}" data-decision="deny">Deny</button>
         <button type="button" class="btn primary sm" data-approve="/t/{{.ThreadID}}/approvals/{{.ID}}" data-decision="allow">{{template "i-check"}}Allow once</button>
-        {{if .CanAlways}}<button type="button" class="btn ghost sm" data-approve="/t/{{.ThreadID}}/approvals/{{.ID}}" data-decision="always" title="Switch this server to automatic">Always allow</button>{{end}}
+        <button type="button" class="btn ghost sm" data-approve="/t/{{.ThreadID}}/approvals/{{.ID}}" data-decision="always" title="Switch this server to automatic">Always allow</button>
       </div>
-      {{else}}<p class="hint">{{.Waiting}}</p>{{end}}
     </div>
     {{end}}
     {{if and .Content (ne .Status "streaming")}}
@@ -463,7 +345,7 @@
       <button type="button" class="act" data-copy-msg aria-label="Copy" title="Copy"><span class="ic">{{template "i-copy"}}</span><span class="ic-done">{{template "i-check"}}</span></button>
       {{if or .CanSpeak .Audio}}<button type="button" class="act" data-speak="/t/{{.ThreadID}}/messages/{{.ID}}/speak"{{if .Audio}} data-audio="/files/{{.Audio.ID}}"{{end}} aria-label="Read aloud" title="{{if .Audio}}Listen{{else}}Read aloud{{end}}">{{template "i-volume"}}</button>{{end}}
       {{if .CanRegen}}<button type="button" class="act" data-regen="/t/{{.ThreadID}}/runs/{{.RunID}}/edit" aria-label="Regenerate" title="Regenerate">{{template "i-refresh"}}</button>{{end}}
-      {{template "take-act" .}}
+      
     </div>
     {{end}}
   </div>
@@ -486,138 +368,139 @@
 {{end}}
 {{end}}
 
-{{/* "Take to my chat" under a message of a group: a new chat of the reader's own, connected to the group, with the message quoted. */}}
-{{define "take-act"}}{{if .CanTake}}<a class="act" href="/?group={{.ThreadID}}&amp;quote={{.ID}}" aria-label="Take to my chat" title="Take to my chat: opens a new chat of your own with this message quoted. It can read this group, and your own tools work there.">{{template "i-forward"}}</a>{{end}}{{end}}
+{{/* The small facts next to the model at the top of a chat: open tasks and the alarm. Drawn again when they change (GET /t/{id}/chips). */}}
+{{define "chat-chips"}}
+{{if .OpenTasks}}<button type="button" class="meta-item meta-link" hx-get="/t/{{.Thread.ID}}/panel" hx-target="#panel" hx-swap="innerHTML show:#tasks:top" title="Open tasks of this chat. Click to see them.">{{template "i-list"}}{{.OpenTasks}}<span class="hide-sm"> open task{{if ne .OpenTasks 1}}s{{end}}</span></button>{{end}}
+{{with .Alarm}}<button type="button" class="meta-item meta-link{{if .Paused}} is-warn{{end}}" hx-get="/t/{{$.Thread.ID}}/panel" hx-target="#panel" hx-swap="innerHTML show:#alarm:top"
+  title="{{if .Paused}}This chat's alarm is paused. Click to switch it on.{{else}}This chat's alarm rings {{.WhenFull}}{{if .Every}}, then {{.Every}}{{end}}. The AI will then work here by itself.{{end}}">{{template "i-alarm"}}{{if .Paused}}Alarm paused{{else if .Waiting}}Alarm is due{{else}}{{.When}}{{if .Every}}<span class="hide-sm"> · {{.Every}}</span>{{end}}{{end}}</button>{{end}}
+<span id="alarm-state" data-alarm="{{with .Alarm}}{{.State}}{{end}}" hidden></span>
+{{end}}
 
 {{define "panel"}}
 <div class="panel-inner">
   <header class="panel-head">
-    <h2>{{if not .Group}}Share &amp; settings{{else if eq .Role "owner"}}People &amp; settings{{else}}Members{{end}}</h2>
+    <h2>This chat</h2>
     <button class="icon-btn" type="button" data-close-panel aria-label="Close">{{template "i-x"}}</button>
   </header>
 
-  {{if .Group}}
-  <section class="panel-section">
-    <h3>People in this group</h3>
-    <ul class="members">
-      {{range .Members}}
-      <li>
-        <span class="avatar sm">{{initial .Username}}</span>
-        <span class="grow">{{.Username}}</span>
-        <span class="role-tag">{{if eq .Role "owner"}}admin{{else if eq .Role "viewer"}}read only{{else}}member{{end}}</span>
-        {{if and (eq $.Role "owner") (ne .Role "owner")}}
-        <button class="icon-btn sm danger-hover" hx-post="/t/{{$.Thread.ID}}/members/{{.UserID}}/remove" hx-target="#panel" hx-confirm="Remove {{.Username}} from this group?" aria-label="Remove {{.Username}}">{{template "i-x"}}</button>
-        {{end}}
+  <section class="panel-section" id="note">
+    <div class="h-row"><h3>{{template "i-note"}}Note</h3>
+      {{template "tip-open" "What is the note for?"}}The note is a short text that belongs to this chat: where things stand, what was agreed, what to remember next time. <b>The AI reads it before every answer</b> and can rewrite it, so it stays true while earlier messages scroll away or get summarised. When the alarm rings, the note is how the AI knows where it left off.{{template "tip-close"}}
+    </div>
+    <form class="stack sm" hx-post="/t/{{.Thread.ID}}/note" hx-target="#panel">
+      <textarea name="note" rows="5" maxlength="{{.NoteMax}}" aria-label="Note of this chat" placeholder="Nothing noted yet. Write here what should not get lost, or let the AI keep it: “note that the budget is 500”.">{{.Thread.Note}}</textarea>
+      <div class="row"><button type="submit" class="btn primary sm">Save note</button></div>
+    </form>
+    {{if .StateOff}}<p class="hint">{{template "i-alert"}} The AI does not see the note and the tasks at the moment: they are switched off under <b>Tools</b>.</p>{{end}}
+  </section>
+
+  <section class="panel-section" id="tasks">
+    <h3>{{template "i-list"}}Tasks{{if .OpenCount}} <span class="badge">{{.OpenCount}}</span>{{end}}</h3>
+    {{if .Tasks}}
+    <ul class="task-list">
+      {{range .Tasks}}
+      <li class="task{{if eq .Status "doing"}} is-doing{{end}}" id="task-{{.ID}}">
+        <button type="button" class="task-check" hx-post="/t/{{.ThreadID}}/tasks/{{.ID}}" hx-vals='{"action":"done"}' hx-target="#panel" aria-label="Mark “{{.Title}}” as done" title="Mark as done"></button>
+        <details class="task-body">
+          <summary>
+            <span class="task-title">{{.Title}}</span>
+            <span class="task-meta">
+              {{if eq .Status "doing"}}<span class="badge st-busy">In progress</span>{{end}}
+              {{if .DueWords}}<span class="task-due is-{{.DueKind}}" title="Due {{.Due}}">{{template "i-clock"}}{{.DueWords}}</span>{{end}}
+              {{if eq .CreatedBy "ai"}}<span class="task-by" title="Added by the AI">{{template "i-sparkles"}}</span>{{end}}
+            </span>
+          </summary>
+          <form class="stack sm" hx-post="/t/{{.ThreadID}}/tasks/{{.ID}}" hx-target="#panel">
+            <input type="hidden" name="action" value="save">
+            <label>Task <input name="title" value="{{.Title}}" maxlength="200" required></label>
+            <label>Details <small class="muted">optional</small><textarea name="notes" rows="2" maxlength="2000">{{.Notes}}</textarea></label>
+            <label>Due <small class="muted">optional</small><input type="date" name="due" value="{{.Due}}"></label>
+            <div><button type="submit" class="btn primary sm">Save</button></div>
+          </form>
+          <div class="row wrap task-more">
+            {{if eq .Status "doing"}}<button type="button" class="btn sm" hx-post="/t/{{.ThreadID}}/tasks/{{.ID}}" hx-vals='{"action":"todo"}' hx-target="#panel">Not started yet</button>
+            {{else}}<button type="button" class="btn sm" hx-post="/t/{{.ThreadID}}/tasks/{{.ID}}" hx-vals='{"action":"doing"}' hx-target="#panel">Mark as in progress</button>{{end}}
+            <button type="button" class="btn ghost sm danger-text" hx-post="/t/{{.ThreadID}}/tasks/{{.ID}}" hx-vals='{"action":"delete"}' hx-target="#panel" hx-confirm="Delete the task “{{.Title}}”?">{{template "i-trash"}}Delete</button>
+          </div>
+        </details>
       </li>
       {{end}}
     </ul>
-  </section>
-
-  {{if eq .Role "owner"}}
-  <section class="panel-section">
-    <h3>Invite people</h3>
-    <p class="hint">Anyone with the link can join after signing in. They can read everything written here, also from before they joined. Everyone's messages are answered one at a time, in order.</p>
-    <form class="stack sm" hx-post="/t/{{.Thread.ID}}/invites" hx-target="#panel">
-      <div class="seg">
-        <label><input type="radio" name="role" value="member" checked><span>Can chat</span></label>
-        <label><input type="radio" name="role" value="viewer"><span>Read only</span></label>
-      </div>
-      <div class="row">
-        <label class="inline-field">Expires in <input name="days" type="number" value="7" min="1" max="90"> days</label>
-        <label class="inline-field">Max <input name="uses" type="number" value="5" min="1" max="100"> uses</label>
-      </div>
-      <button type="submit" class="btn primary">{{template "i-link"}}Create invite link</button>
-    </form>
-    {{range .Invites}}
-    <div class="invite">
-      <div class="invite-link">
-        <input readonly value="{{$.BaseURL}}/invite/{{.Token}}" class="mono" aria-label="Invite link">
-        <button class="btn sm" type="button" data-copy="{{$.BaseURL}}/invite/{{.Token}}">{{template "i-copy"}}Copy</button>
-      </div>
-      <div class="invite-meta">
-        <span>{{if eq .Role "viewer"}}Read only{{else}}Can chat{{end}} · {{.Uses}}/{{.MaxUses}} used · until {{short .ExpiresAt}}</span>
-        <button class="link" hx-post="/t/{{$.Thread.ID}}/invites/{{.Token}}/revoke" hx-target="#panel">Revoke</button>
-      </div>
-    </div>
+    {{else}}
+    <p class="hint">No open tasks. Add one here, or say it in the chat: “add a task to call Sam on Friday”. The AI sees the open tasks before every answer and ticks them off when they are done.</p>
     {{end}}
-  </section>
-
-  <section class="panel-section">
-    <h3>Group settings</h3>
-    <form class="stack sm" hx-post="/t/{{.Thread.ID}}/settings">
-      <label>Name <input name="title" value="{{.Thread.Title}}" maxlength="80"></label>
-      <label id="model-field">Model <small class="muted">one model answers everyone in the group · you can change it at any time</small>
-        {{template "model-select" .}}
-      </label>
-      <p class="hint">A model under <b>Yours</b> uses your own API key: you pay for everyone's messages in this group. Changing the model makes the next reply a little dearer, once.</p>
-      <label>Instructions for this group <small class="muted">optional · e.g. “Answer in Bengali”, “We are planning a wedding”</small>
-        <textarea name="instructions" rows="3" maxlength="4000" placeholder="Anything the AI should keep in mind in this group">{{.Thread.Instructions}}</textarea></label>
-      <button type="submit" class="btn primary">Save changes</button>
+    <form class="task-add" hx-post="/t/{{.Thread.ID}}/tasks" hx-target="#panel">
+      <input name="title" maxlength="200" placeholder="Add a task…" aria-label="New task" required autocomplete="off">
+      <input type="date" name="due" min="{{.Today}}" aria-label="Due date (optional)" title="Due date (optional)">
+      <button type="submit" class="btn primary sm" aria-label="Add the task" title="Add the task">{{template "i-plus"}}</button>
     </form>
-  </section>
-
-  <section class="panel-section">
-    <h3>The group's tools</h3>
-    <p class="hint">Tool servers added here belong to this group, for example a web search or a service you all use. Every member can make the AI use them, so do not add one that acts with your private accounts. Your own tool servers are never used in a group.</p>
-    {{range .Servers}}
-    <div class="agent-tool{{if not .Enabled}} is-off{{end}}">
-      <div class="row">
-        <b class="grow own-name">{{.Name}}{{if not .Enabled}} <span class="badge">Disabled</span>{{end}}</b>
-        <button class="icon-btn sm danger-hover" hx-post="/t/{{$.Thread.ID}}/mcp/{{.ID}}" hx-vals='{"action":"delete"}' hx-target="#panel" hx-confirm="Delete {{.Name}}?" aria-label="Delete {{.Name}}">{{template "i-trash"}}</button>
-      </div>
-      <div class="provider-meta"><span class="mono">{{.URL}}</span>{{if .Headers}}<span class="dot">·</span><span>auth headers set</span>{{end}}</div>
-      <div class="row wrap">
-        <button class="chip{{if .Asks}} is-on{{end}}" hx-post="/t/{{$.Thread.ID}}/mcp/{{.ID}}" hx-vals='{"action":"approval"}' hx-target="#panel" title="Click to switch">{{if .Asks}}{{template "i-shield-check"}}Asks first{{else}}{{template "i-power"}}Automatic{{end}}</button>
-        <button class="btn ghost sm" hx-post="/settings/mcp/{{.ID}}/test" hx-target="#group-test-{{.ID}}" hx-indicator="this">Test</button>
-        <button class="btn ghost sm" hx-post="/t/{{$.Thread.ID}}/mcp/{{.ID}}" hx-vals='{"action":"toggle"}' hx-target="#panel">{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
-      </div>
-      <div class="test-result" id="group-test-{{.ID}}"></div>
-    </div>
-    {{end}}
-    <details class="advanced"{{if not .Servers}} open{{end}}>
-      <summary>Add a tool server for this group</summary>
-      <form class="stack sm" hx-post="/t/{{.Thread.ID}}/mcp" hx-target="#panel">
-        <label>Name <input name="name" placeholder="web search" required></label>
-        <label>URL <input name="url" placeholder="https://example.com/mcp" required></label>
-        <label>Headers <small class="muted">optional, one per line</small>
-          <textarea name="headers" rows="2" placeholder="Authorization: Bearer …" class="mono"></textarea></label>
-        <label>When the AI wants to use a tool
-          <select name="approval">
-            <option value="ask">Ask first: the person who wrote, or you, must allow it</option>
-            <option value="auto">Run it automatically</option>
-          </select>
-        </label>
-        <button type="submit" class="btn primary sm">Add server</button>
-      </form>
+    {{if .DoneTasks}}
+    <details class="advanced">
+      <summary>Done ({{.DoneCount}})</summary>
+      <ul class="task-list is-done">
+        {{range .DoneTasks}}
+        <li class="task">
+          <button type="button" class="task-check is-on" hx-post="/t/{{.ThreadID}}/tasks/{{.ID}}" hx-vals='{"action":"todo"}' hx-target="#panel" aria-label="“{{.Title}}” is not done after all" title="Not done after all">{{template "i-check"}}</button>
+          <div class="task-body"><span class="task-title">{{.Title}}</span>{{if .Notes}}<p class="task-notes">{{.Notes}}</p>{{end}}</div>
+        </li>
+        {{end}}
+      </ul>
+      {{if gt .DoneCount (len .DoneTasks)}}<p class="hint">Showing the newest {{len .DoneTasks}}.</p>{{end}}
+      <div><button type="button" class="btn ghost sm" hx-post="/t/{{.Thread.ID}}/tasks/clear" hx-target="#panel" hx-confirm="Remove all finished tasks from this chat?">{{template "i-trash"}}Remove finished tasks</button></div>
     </details>
+    {{end}}
   </section>
 
-  <section class="panel-section">
-    <h3>The group's memory</h3>
-    <p class="hint">The AI keeps what the group decides and learns, and only the AI writes there. Everyone in the group can read it.</p>
-    <a class="btn block" href="/t/{{.Thread.ID}}/memory">{{template "i-brain"}}Open the group's memory</a>
-  </section>
-
-  <section class="panel-section">
-    <button class="btn danger block" hx-post="/t/{{.Thread.ID}}/delete" hx-confirm="Delete this group for everyone, with its messages and its memory? This cannot be undone.">{{template "i-trash"}}Delete group</button>
-  </section>
-  {{else}}
-  <section class="panel-section">
-    <a class="btn block" href="/t/{{.Thread.ID}}/memory">{{template "i-brain"}}Open the group's memory</a>
-  </section>
-  <section class="panel-section">
-    <button class="btn danger block" hx-post="/t/{{.Thread.ID}}/leave" hx-confirm="Leave this group?">{{template "i-logout"}}Leave group</button>
+  {{if .AlarmForm}}
+  <section class="panel-section" id="alarm">
+    <div class="h-row"><h3>{{template "i-alarm"}}Alarm</h3>
+      {{template "tip-open" "What does the alarm do?"}}An alarm is a <b>time and a prompt</b>. When it rings, the AI starts working in this chat by itself, also while you are away. It starts fresh: it does <b>not</b> read the earlier messages. It sees the chat's instructions, its note, its open tasks and your prompt, and it can use the chat's memory and tools. What it answers lands in this chat, and you are notified if you turned notifications on.{{template "tip-close"}}
+    </div>
+    {{with .Alarm}}
+    <div class="alarm-card{{if .Paused}} is-paused{{end}}">
+      <div class="alarm-when">{{template "i-alarm"}}<span><b>{{if .Paused}}Paused{{else if .Waiting}}Rings as soon as the chat is free{{else}}Rings {{.When}}{{end}}</b>
+        <small>{{if .Paused}}it was set for {{.When}} · {{end}}{{if .Every}}{{if .Paused}}{{.Every}}{{else}}then {{.Every}}{{end}}{{else}}once{{end}}{{if .ByAI}} · set by the AI{{end}}</small></span></div>
+      <p class="alarm-prompt">{{.Prompt}}</p>
+      <div class="row wrap">
+        <button type="button" class="btn sm" hx-post="/t/{{$.Thread.ID}}/alarm/pause" hx-vals='{"paused":"{{if .Paused}}0{{else}}1{{end}}"}' hx-target="#panel">{{template "i-power"}}{{if .Paused}}Switch on{{else}}Pause{{end}}</button>
+        <button type="button" class="btn sm" hx-post="/t/{{$.Thread.ID}}/alarm/run" hx-swap="none" title="Start the work now. When the alarm rings by itself stays as it is.">{{template "i-play"}}Ring now</button>
+        <button type="button" class="btn ghost sm danger-text" hx-post="/t/{{$.Thread.ID}}/alarm/off" hx-target="#panel" hx-confirm="Remove the alarm of this chat?">{{template "i-trash"}}Remove</button>
+      </div>
+    </div>
+    {{else}}
+    <p class="hint">Set a time and say what to do. When the alarm rings, the AI starts working in this chat by itself, also while you are away.</p>
+    {{end}}
+    <details class="advanced"{{if not .Alarm}} open{{end}}>
+      <summary>{{if .Alarm}}Change the alarm{{else}}Set an alarm{{end}}</summary>
+      {{with .AlarmForm}}
+      <form class="stack sm" hx-post="/t/{{$.Thread.ID}}/alarm" hx-target="#panel">
+        <label>What should the AI do when it rings? <small class="muted">it will not see the earlier messages, so say everything it needs</small>
+          <textarea name="prompt" rows="3" maxlength="2000" required placeholder="e.g. Look for news about our project and post a short summary to my feed.">{{.Prompt}}</textarea></label>
+        <label>When <small class="muted">your time ({{.Zone}})</small>
+          <input type="datetime-local" name="at" value="{{.At}}" min="{{.Min}}" max="{{.Max}}" required></label>
+        <label>Repeat
+          <select name="repeat">{{range .Repeats}}<option value="{{.Minutes}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+        <div><button type="submit" class="btn primary">{{template "i-alarm"}}{{if $.Alarm}}Save the alarm{{else}}Set the alarm{{end}}</button></div>
+      </form>
+      {{end}}
+      <p class="hint">A chat has one alarm. It waits while the chat is busy, rings at most {{.AlarmDailyMax}} times a day, and pauses itself after three wake-ups in a row that could not finish. You can also ask in the chat: “tomorrow at 9, check … and tell me”.{{if .AlarmToolOff}} The AI cannot set the alarm itself at the moment: that is switched off under <b>Tools</b>.{{end}}</p>
+    </details>
   </section>
   {{end}}
 
-  {{else}}{{/* a personal chat */}}
+  <section class="panel-section" id="panel-memory">
+    <h3>{{template "i-brain"}}Memory</h3>
+    <p class="hint">Short facts the AI saved in this chat, and how they connect. Only the AI writes there; you can read everything and delete what is wrong. Your other chats can look into it.{{if .MemoryOff}} <b>It is switched off</b> under Tools.{{end}}</p>
+    <a class="btn block" href="/t/{{.Thread.ID}}/memory">{{template "i-brain"}}Open the memory{{if .MemoryCount}} <span class="badge">{{.MemoryCount}}</span>{{end}}</a>
+  </section>
+
   <section class="panel-section" id="share-link">
-    <h3>Share a link</h3>
+    <h3>{{template "i-link"}}Share a link</h3>
     {{if .ShareOff}}
-    <p class="hint">Read-only links are turned off on this server{{if .Share}}, so the link you made does not work at the moment{{end}}. {{if .Me.IsAdmin}}You can turn them on under <a href="/admin/settings#share-links">Admin panel → Settings</a>.{{else}}An admin can turn them on.{{end}}</p>
+    <p class="hint">Read-only links are turned off{{if .Share}}, so the link you made does not work at the moment{{end}}. You can turn them on under <a href="/admin/settings#share-links">Server → Settings</a>.</p>
     {{else}}
     {{with .Share}}
-    <p class="hint">Anyone who has this link can <b>read</b> the chat. They need no account and cannot write.</p>
+    <p class="hint">Anyone who has this link can <b>read</b> the chat's messages. They need no account and cannot write. The note, tasks and memory are not shown.</p>
     <div class="invite">
       <div class="invite-link">
         <input readonly value="{{.URL}}" class="mono" aria-label="Read-only link">
@@ -628,17 +511,17 @@
         <a class="link" href="{{.URL}}" target="_blank" rel="noopener">Open</a>
       </div>
     </div>
-    {{if .Behind}}<p class="hint share-behind">{{template "i-clock"}}<span>Messages you wrote after that are <b>not</b> in the link. Update it to show them.</span></p>{{end}}
+    {{if .Behind}}<p class="hint share-behind">{{template "i-clock"}}<span>Messages written after that are <b>not</b> in the link. Update it to show them.</span></p>{{end}}
     <form class="stack sm" hx-post="/t/{{$.Thread.ID}}/share" hx-target="#panel">
       <label class="check"><input type="checkbox" name="show_tools" value="1" {{if .ShowTools}}checked{{end}}>
         <span>Also show what tools did<small>Leave this off if your tools answer with private things, such as memories, tasks or mail.</small></span></label>
       <div class="row wrap">
         <button type="submit" class="btn primary">{{template "i-refresh"}}Update the link to now</button>
-        <button type="button" class="btn" hx-post="/t/{{$.Thread.ID}}/share/stop" hx-target="#panel" hx-confirm="Stop sharing? The link will stop working for everyone.">Stop sharing</button>
+        <button type="button" class="btn" hx-post="/t/{{$.Thread.ID}}/share/stop" hx-target="#panel" hx-confirm="Stop sharing? The link will stop working for everyone who has it.">Stop sharing</button>
       </div>
     </form>
     {{else}}
-    <p class="hint">Make a link that lets anyone who has it <b>read</b> this chat. They need no account and cannot write. The link shows the chat as it is now; what you write later stays private until you update the link.</p>
+    <p class="hint">Make a link that lets anyone who has it <b>read</b> this chat's messages. They need no account and cannot write. The link shows the chat as it is now; what is written later stays private until you update the link. The note, tasks and memory are never shown.</p>
     <form class="stack sm" hx-post="/t/{{.Thread.ID}}/share" hx-target="#panel">
       <label class="check"><input type="checkbox" name="show_tools" value="1">
         <span>Also show what tools did<small>Leave this off if your tools answer with private things, such as memories, tasks or mail.</small></span></label>
@@ -646,47 +529,71 @@
     </form>
     {{end}}
     {{end}}
-    <p class="hint">Want others to write too? A personal chat stays yours alone. <a href="/groups/new">Start a group</a> for that.</p>
   </section>
 
   <section class="panel-section">
-    <h3>Chat settings</h3>
+    <h3>{{template "i-settings"}}Chat settings</h3>
     <form class="stack sm" hx-post="/t/{{.Thread.ID}}/settings">
       <label>Title <input name="title" value="{{.Thread.Title}}" maxlength="80"></label>
       <label id="model-field">Model
         {{template "model-select" .}}
       </label>
-      <label>Instructions for this chat <small class="muted">optional · e.g. “Answer in Bengali”, “We are planning a wedding”</small>
-        <textarea name="instructions" rows="3" maxlength="4000" placeholder="Anything the AI should keep in mind in this chat">{{.Thread.Instructions}}</textarea></label>
-      <div class="field-group">
-        <div class="field-label">Connected agents</div>
-        <p class="hint">The AI in this chat can give a connected agent tasks, start it, and read its latest results. Disconnecting does not stop the agent.</p>
-        {{range .Agents}}
-        <label class="check"><input type="checkbox" name="agent" value="{{.ID}}" {{if .Connected}}checked{{end}}><span>{{.Name}}{{if not .Enabled}} <small>paused</small>{{end}}{{if .Description}}<small>{{.Description}}</small>{{end}}</span></label>
-        {{else}}
-        <p class="hint">No agents yet. <a href="/agents/new">Create one</a>.</p>
-        {{end}}
-      </div>
+      <label>Instructions for this chat <small class="muted">optional · what this chat is for and how the AI should work in it; it also reads them when the alarm rings</small>
+        <textarea name="instructions" rows="4" maxlength="{{.InstructionsMax}}" placeholder="e.g. “Answer in Bengali”, “You help me plan the wedding”, “You watch my inbox and tell me what needs an answer”">{{.Thread.Instructions}}</textarea></label>
       <button type="submit" class="btn primary">Save changes</button>
     </form>
   </section>
-
+  {{template "panel-servers" .}}
   <section class="panel-section">
-    <button class="btn danger block" hx-post="/t/{{.Thread.ID}}/delete" hx-confirm="Delete this chat? This cannot be undone.">{{template "i-trash"}}Delete chat</button>
+    <button class="btn danger block" hx-post="/t/{{.Thread.ID}}/delete" hx-confirm="Delete this chat with its messages, memory, note, tasks and alarm? This cannot be undone.">{{template "i-trash"}}Delete chat</button>
   </section>
-  {{end}}
 </div>
 {{end}}
 
-{{/* The model picker of a chat or group: shared models first, then the owner's own. Needs .ModelOptions and .Thread. */}}
+{{/* Tool servers that belong to one chat. Needs .Servers, .Thread. */}}
+{{define "panel-servers"}}
+<section class="panel-section" id="chat-servers">
+  <h3>{{template "i-plug"}}Tool servers only for this chat</h3>
+  <p class="hint">A tool server added here is used in this chat and nowhere else, for example the mailbox this chat looks after. The ones under <a href="/settings#mcp">Settings → Tools</a> work in all your chats.</p>
+  {{range .Servers}}
+  <div class="own-tool{{if not .Enabled}} is-off{{end}}">
+    <div class="row">
+      <b class="grow own-name">{{.Name}}{{if not .Enabled}} <span class="badge">Disabled</span>{{end}}</b>
+      <button class="icon-btn sm danger-hover" hx-post="/t/{{$.Thread.ID}}/mcp/{{.ID}}" hx-vals='{"action":"delete"}' hx-target="#panel" hx-confirm="Delete {{.Name}}?" aria-label="Delete {{.Name}}">{{template "i-trash"}}</button>
+    </div>
+    <div class="provider-meta"><span class="mono">{{.URL}}</span>{{if .Headers}}<span class="dot">·</span><span>auth headers set</span>{{end}}</div>
+    <div class="row wrap">
+      <button class="chip{{if .Asks}} is-on{{end}}" hx-post="/t/{{$.Thread.ID}}/mcp/{{.ID}}" hx-vals='{"action":"approval"}' hx-target="#panel" title="Click to switch">{{if .Asks}}{{template "i-shield-check"}}Asks first{{else}}{{template "i-power"}}Automatic{{end}}</button>
+      <button class="btn ghost sm" hx-post="/settings/mcp/{{.ID}}/test" hx-target="#server-test-{{.ID}}" hx-indicator="this">Test</button>
+      <button class="btn ghost sm" hx-post="/t/{{$.Thread.ID}}/mcp/{{.ID}}" hx-vals='{"action":"toggle"}' hx-target="#panel">{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
+    </div>
+    <div class="test-result" id="server-test-{{.ID}}"></div>
+  </div>
+  {{end}}
+  <details class="advanced">
+    <summary>Add a tool server for this chat</summary>
+    <form class="stack sm" hx-post="/t/{{.Thread.ID}}/mcp" hx-target="#panel">
+      <label>Name <input name="name" placeholder="web search" required></label>
+      <label>URL <input name="url" placeholder="https://example.com/mcp" required></label>
+      <label>Headers <small class="muted">optional, one per line</small>
+        <textarea name="headers" rows="2" placeholder="Authorization: Bearer …" class="mono"></textarea></label>
+      <label>When the AI wants to use a tool
+        <select name="approval">
+          <option value="ask">Ask me first</option>
+          <option value="auto">Run it automatically</option>
+        </select>
+      </label>
+      <p class="hint">When the alarm rings you may be away: a tool that asks first then waits for your answer (you are notified) and is denied when none comes in time. Choose “automatically” for tools the chat should use by itself.</p>
+      <button type="submit" class="btn primary sm">Add server</button>
+    </form>
+  </details>
+</section>
+{{end}}
+
+{{/* The model picker of a chat. Needs .ModelOptions and .Thread. */}}
 {{define "model-select"}}
 <select name="model_id">
   {{$cur := 0}}{{if .Thread.ModelID.Valid}}{{$cur = .Thread.ModelID.Int64}}{{end}}
-  {{with sharedModels .ModelOptions}}<optgroup label="Shared on this server">
-    {{range .}}<option value="{{.ModelID}}" {{if eq .ModelID $cur}}selected{{end}}>{{.ModelName}} · {{.ProviderName}}{{if not .Vision}} · text only{{end}}</option>{{end}}
-  </optgroup>{{end}}
-  {{with ownModels .ModelOptions}}<optgroup label="Yours (your key pays)">
-    {{range .}}<option value="{{.ModelID}}" {{if eq .ModelID $cur}}selected{{end}}>{{.ModelName}} · {{.ProviderName}}{{if not .Vision}} · text only{{end}}</option>{{end}}
-  </optgroup>{{end}}
+  {{range .ModelOptions}}<option value="{{.ModelID}}" {{if eq .ModelID $cur}}selected{{end}}>{{.ModelName}} · {{.ProviderName}}{{if not .Vision}} · text only{{end}}</option>{{end}}
 </select>
 {{end}}

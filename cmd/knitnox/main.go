@@ -1,10 +1,10 @@
 // Command knitnox runs the Knitnox server.
 //
 //	knitnox                         start the server (same as "knitnox serve")
-//	knitnox create-admin USER PASS  create an admin account
-//	knitnox reset-password USER PASS
-//	knitnox list-users              show every account (for a forgotten username)
-//	knitnox rename-user OLD NEW     change a username
+//	knitnox account                 show the account's username (for a forgotten one)
+//	knitnox create-account USER PASS  make the account, while there is none yet
+//	knitnox reset-password PASS     set a new password and sign out everywhere
+//	knitnox rename USER             change the username
 //	knitnox backup DIR              snapshot database, secret key and uploads into DIR/knitnox-<time>/
 //
 // Configuration (environment variables):
@@ -121,20 +121,26 @@ func main() {
 	switch cmd {
 	case "serve":
 		err = serve(log)
-	case "create-admin", "reset-password":
+	case "create-account", "create-admin": // create-admin: the name from when there were several accounts
 		if len(os.Args) != 4 {
-			fmt.Fprintf(os.Stderr, "usage: knitnox %s USERNAME PASSWORD\n", cmd)
+			fmt.Fprintln(os.Stderr, "usage: knitnox create-account USERNAME PASSWORD")
 			os.Exit(2)
 		}
-		err = userCommand(cmd, os.Args[2], os.Args[3])
-	case "list-users":
-		err = listUsers()
-	case "rename-user":
-		if len(os.Args) != 4 {
-			fmt.Fprintln(os.Stderr, "usage: knitnox rename-user OLD_USERNAME NEW_USERNAME")
+		err = createAccount(os.Args[2], os.Args[3])
+	case "reset-password":
+		if len(os.Args) != 3 && len(os.Args) != 4 { // the old form named the account first
+			fmt.Fprintln(os.Stderr, "usage: knitnox reset-password NEW_PASSWORD")
 			os.Exit(2)
 		}
-		err = renameUser(os.Args[2], os.Args[3])
+		err = resetPassword(os.Args[len(os.Args)-1])
+	case "account", "list-users":
+		err = showAccount()
+	case "rename", "rename-user":
+		if len(os.Args) != 3 && len(os.Args) != 4 {
+			fmt.Fprintln(os.Stderr, "usage: knitnox rename NEW_USERNAME")
+			os.Exit(2)
+		}
+		err = renameAccount(os.Args[len(os.Args)-1])
 	case "backup":
 		if len(os.Args) != 3 {
 			fmt.Fprintln(os.Stderr, "usage: knitnox backup DIR")
@@ -142,7 +148,7 @@ func main() {
 		}
 		err = backup(os.Args[2])
 	default:
-		fmt.Fprintln(os.Stderr, "usage: knitnox [serve | version | list-users | create-admin USER PASS | reset-password USER PASS | rename-user OLD NEW | backup DIR]")
+		fmt.Fprintln(os.Stderr, "usage: knitnox [serve | version | account | create-account USER PASS | reset-password PASS | rename USER | backup DIR]")
 		os.Exit(2)
 	}
 	if err != nil {
@@ -253,79 +259,88 @@ func backup(dir string) error {
 	return nil
 }
 
-func userCommand(cmd, username, password string) error {
+// hashNew checks a new password and returns its hash.
+func hashNew(password string) (string, error) {
 	if len(password) < 8 {
-		return errors.New("password must be at least 8 characters")
+		return "", errors.New("password must be at least 8 characters")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	return string(hash), err
+}
+
+// createAccount makes the one account from the command line, instead of on
+// the set-up page. It works only while there is none.
+func createAccount(username, password string) error {
+	hash, err := hashNew(password)
+	if err != nil {
+		return err
 	}
 	st, err := openStore()
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-	if cmd == "create-admin" {
-		if _, err := st.CreateUser(username, string(hash), "admin"); err != nil {
-			return fmt.Errorf("create user: %w", err)
+	if _, err := st.CreateOwner(strings.TrimSpace(username), hash); err != nil {
+		if errors.Is(err, store.ErrOwnerExists) {
+			return errors.New("this Knitnox already has its account (see: knitnox account); use reset-password or rename to change it")
 		}
-		fmt.Println("admin created:", username)
-		return nil
-	}
-	u, _, err := st.UserAuth(username)
-	if err != nil {
-		return fmt.Errorf("user %q not found", username)
-	}
-	if err := st.SetPassword(u.ID, string(hash)); err != nil {
 		return err
 	}
-	if err := st.SetUserDisabled(u.ID, false); err != nil {
+	fmt.Println("account created:", strings.TrimSpace(username))
+	return nil
+}
+
+// resetPassword sets a new password for the account and signs it out everywhere.
+func resetPassword(password string) error {
+	hash, err := hashNew(password)
+	if err != nil {
+		return err
+	}
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	u, err := st.Owner()
+	if err != nil {
+		return errors.New("there is no account yet; make it with: knitnox create-account USERNAME PASSWORD")
+	}
+	if err := st.SetPassword(u.ID, hash); err != nil {
 		return err
 	}
 	if err := st.DeleteUserSessions(u.ID); err != nil { // whoever knew the old password is signed out
 		return err
 	}
-	fmt.Println("password reset, account enabled and signed out everywhere:", u.Username)
+	fmt.Println("password reset and signed out everywhere:", u.Username)
 	return nil
 }
 
-// listUsers prints every account, so a forgotten username can be looked up.
-func listUsers() error {
+// showAccount prints the username, so a forgotten one can be looked up.
+func showAccount() error {
 	st, err := openStore()
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	users, err := st.ListUsers()
+	u, err := st.Owner()
 	if err != nil {
-		return err
-	}
-	if len(users) == 0 {
-		fmt.Println("no accounts yet; the first one to sign up becomes the admin")
+		fmt.Println("no account yet; open Knitnox in a browser to make it, or run: knitnox create-account USERNAME PASSWORD")
 		return nil
 	}
-	fmt.Printf("%-4s  %-32s  %-6s  %s\n", "ID", "USERNAME", "ROLE", "STATE")
-	for _, u := range users {
-		state := "active"
-		if u.Disabled {
-			state = "disabled"
-		}
-		fmt.Printf("%-4d  %-32s  %-6s  %s\n", u.ID, u.Username, u.Role, state)
-	}
+	fmt.Println("username:", u.Username)
 	return nil
 }
 
-// renameUser changes a username from the command line.
-func renameUser(oldName, newName string) error {
+// renameAccount changes the username from the command line.
+func renameAccount(newName string) error {
 	st, err := openStore()
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	u, _, err := st.UserAuth(oldName)
+	u, err := st.Owner()
 	if err != nil {
-		return fmt.Errorf("user %q not found (see: knitnox list-users)", oldName)
+		return errors.New("there is no account yet")
 	}
 	if err := st.SetUsername(u.ID, newName); err != nil {
 		return err

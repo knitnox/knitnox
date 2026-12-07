@@ -12,12 +12,14 @@
 // too, and so is a redirect.
 //
 //   - Addresses in 169.254.0.0/16 and fe80::/10 (cloud metadata lives there)
-//     are always refused for user-supplied addresses.
-//   - This computer and the local network are refused when the admin turned
-//     that on (Admin → Settings). It is off at first, because a tool server or
-//     Ollama on the same machine is a normal thing to have.
+//     are always refused for guarded addresses.
+//   - This computer and the local network are refused when that is turned on
+//     (Server → Settings). It is off at first, because a tool server on the
+//     same machine is a normal thing to have.
 //
-// Addresses an admin set up (shared providers) are never checked.
+// The guard is for tool servers: the AI can be talked into calling one, and a
+// chat can bring its own. The providers under Server → Providers are never
+// checked, so Ollama on this machine always works.
 package netguard
 
 import (
@@ -46,7 +48,7 @@ func Allowed(ip net.IP) error {
 		return fmt.Errorf("%w: %s is a link-local address (where cloud hosts keep their credentials)", ErrBlocked, ip)
 	}
 	if blockPrivate.Load() && (ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || cgnat.Contains(ip)) {
-		return fmt.Errorf("%w: %s is on this server or its local network, and the admin has closed those to users' own providers and tools", ErrBlocked, ip)
+		return fmt.Errorf("%w: %s is on this computer or its local network, and those are closed to tool servers under Server → Settings", ErrBlocked, ip)
 	}
 	return nil
 }
@@ -78,8 +80,8 @@ var Transport http.RoundTripper = &http.Transport{
 	ExpectContinueTimeout: time.Second,
 }
 
-// Client returns the HTTP client for an address: the guarded one when a user
-// supplied it, Go's default when an admin did.
+// Client returns the HTTP client for an address: the guarded one for a tool
+// server, Go's default for a provider.
 func Client(userSupplied bool) *http.Client {
 	if userSupplied {
 		return guarded

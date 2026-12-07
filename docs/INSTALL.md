@@ -71,14 +71,25 @@ Then open `http://localhost:8080`, or `http://<the-server's-address>:8080` from 
 
 ## First start
 
-1. Open `http://localhost:8080` and **create an account. The first account becomes the admin.**
-2. Connect an AI under **Admin → Providers → Add provider**:
+1. Open `http://localhost:8080`. Knitnox shows **Set up Knitnox**: choose a username, type a password twice, and click **Start using Knitnox**. **This is the one account of your Knitnox.** There is no sign-up and no second account; from now on you log in with it.
+2. Connect an AI under **Server → Providers → Add a provider**:
    - **OpenAI:** base URL `https://api.openai.com/v1` and your API key.
-   - **Free and fully local with [Ollama](https://ollama.com):** base URL `http://localhost:11434/v1`, any key.
+   - **Free and fully local with [Ollama](https://ollama.com):** base URL `http://localhost:11434/v1`, no key needed.
    - Any other OpenAI-compatible service works the same way.
-3. Click **Fetch models from provider**, tick the models people may use, and start a chat.
+3. Click **Fetch models from provider**, tick the models you want, and start a chat.
+
+If other computers can reach your Knitnox, do step 1 right away: until the account exists, whoever opens the page first makes it. You can also make the account before anyone can open the page, in a terminal in the folder you start Knitnox from: `knitnox create-account USERNAME PASSWORD` (on Windows `.\knitnox.exe`, on macOS and Linux `./knitnox`).
 
 Knitnox keeps everything in a `data` folder next to where you started it: the database, your uploads and daily backups. **Keep that folder; it is all your data.**
+
+**Forgot your password or username?** There is no e-mail reset. In a terminal, in the folder you start Knitnox from:
+
+| Command | What it does |
+|---|---|
+| `knitnox account` | Shows the username |
+| `knitnox reset-password NEW-PASSWORD` | Sets a new password and signs you out everywhere |
+| `knitnox rename NEW-USERNAME` | Changes the username |
+| `knitnox backup DIR` | Writes a backup into the folder `DIR` |
 
 To use another port, set `KNITNOX_ADDR` before starting: `KNITNOX_ADDR=:3000 ./knitnox` (PowerShell: `$env:KNITNOX_ADDR=":3000"; .\knitnox.exe`).
 
@@ -124,12 +135,27 @@ The long string must be the same as in `SHA256SUMS.txt` (capital or small letter
 
 ## Update to a new version
 
-1. Back up: **Admin → Settings → Backups → Back up now**.
+1. Back up: **Server → Settings → Backups → Back up now**.
 2. Stop Knitnox (close its window, or press `Ctrl+C`).
 3. Download the new version and replace the old `knitnox` (or `knitnox.exe`) file with the new one. **Leave the `data` folder where it is.**
 4. Start it again. The database is brought up to date by itself.
 
 `knitnox version` prints the version you have. On Windows and on a Mac where you used the browser, the warning appears once more for the new file.
+
+### Coming from a version with several accounts
+
+Knitnox is now one person's assistant with one account. If your Knitnox had several accounts or groups, the first start of the new version changes the database to that, and **this cannot be undone**. Make a backup first, **with the old version**, and keep it: there the button is under **Admin → Settings → Backups**. You can also stop Knitnox and copy the whole `data` folder. Do not make that backup with the new program: it changes the database as soon as it starts, also for `knitnox backup`. Going back means putting that backup in place of the `data` folder and running the old version.
+
+As a last resort, the new version keeps the database as it was in `data/knitnox-before-020_single_user.db` before it changes anything. That file holds the text only, not uploaded pictures and files; delete it when you are sure you do not need it.
+
+What happens at that first start:
+
+- **One account stays:** the oldest admin account that is not disabled. If there is none, the oldest admin account; if there is none, the oldest account.
+- **The groups that account was in become its ordinary chats.** Their memory, note and tasks stay with the chat. Each message keeps who wrote it, as `[name]: ` in front of the text.
+- **Every other account is deleted**, with its chats, memory, feed posts, keys and settings.
+- **Providers:** the ones that account added for itself join the others in the one list under **Server → Providers**.
+- **Feed:** all posts become private.
+- **Memory search:** the embedding model that account chose becomes the setting under **Server → Settings**.
 
 ## When something goes wrong
 
@@ -142,3 +168,4 @@ The long string must be the same as in `SHA256SUMS.txt` (capital or small letter
 | "address already in use" | Another program uses port 8080. Set `KNITNOX_ADDR` to another port |
 | The page does not open from another device | Allow Knitnox in the firewall, and use the computer's network address in place of `localhost` |
 | The black window closes right away on Windows | Open PowerShell in the folder and run `.\knitnox.exe` to read the message |
+| You forgot your password or username | See "First start" above: `knitnox account` and `knitnox reset-password NEW-PASSWORD` |

@@ -10,10 +10,10 @@ import (
 
 // Automatic backups
 //
-// The hourly clean-up asks autoBackup whether a backup is due (Admin →
+// The hourly clean-up asks autoBackup whether a backup is due (Server →
 // Settings: every N hours, keep the newest M). A backup is the same folder
 // "knitnox backup DIR" writes. The time and outcome of the last attempt are
-// kept in the database and shown on the admin settings page, so a backup that
+// kept in the database and shown on the server settings page, so a backup that
 // silently stopped working is visible.
 
 const (
@@ -71,7 +71,7 @@ func (s *Server) autoBackup() {
 	s.runBackup()
 }
 
-// backupStatus is what the admin settings page shows.
+// backupStatus is what the server settings page shows.
 type backupStatus struct {
 	Dir     string
 	At      string // "" = never
@@ -94,10 +94,8 @@ func (s *Server) backupStatus(st store.Settings) backupStatus {
 func (s *Server) adminBackupNow(w http.ResponseWriter, r *http.Request) {
 	out, err := s.runBackup()
 	if err != nil {
-		s.audit(r, "backup.run", "", "failed: "+err.Error())
 		s.flash(w, r, "The backup failed: "+err.Error())
 		return
 	}
-	s.audit(r, "backup.run", out, "")
 	s.flash(w, r, "Backup written to "+out)
 }

@@ -1,129 +1,183 @@
 package engine
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"knitnox/internal/store"
 )
 
-// A tool server that cannot be reached no longer goes unnoticed: the run says
-// so, the agent counts as "needs a look", and the owner's feed gets one post
-// when the trouble starts and one when it is over, however many runs lie between.
-func TestAgentHealthNotes(t *testing.T) {
-	llm, _ := fakeLLM(t, 0)
-	f := setup(t, llm.URL)
-	a := newAgent(t, f, store.Agent{Name: "Helper", Instructions: "Help."})
+// eventually waits until ok holds. What happens just after a run is marked
+// finished (the alarm's record, a notice in the chat) needs a moment.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatalf("it never happened: %s", what)
+}
 
+// ring starts a wake-up of the chat's alarm right now and waits for it to end.
+func ring(t *testing.T, f *fixture, threadID int64) *store.Run {
+	t.Helper()
+	if err := f.eng.RingNow(threadID); err != nil {
+		t.Fatal(err)
+	}
+	r := waitThreadIdle(t, f, threadID)
+	if !r.IsAlarm() {
+		t.Fatalf("the newest run of the chat is a %q run, want a wake-up", r.Kind)
+	}
+	return r
+}
+
+// A tool server that cannot be reached does not stop a wake-up, and does not
+// go unnoticed: the run records which server it had to do without.
+func TestWakeUpSaysWhichToolServerWasDown(t *testing.T) {
+	llmSrv, _ := fakeLLM(t, 0)
+	f := setup(t, llmSrv.URL)
+	chat := newChat(t, f)
 	mcpSrv := fakeMCP(t)
-	if err := f.st.CreateMCPServer(f.owner, "crm", mcpSrv.URL, "", store.ApprovalAuto); err != nil {
+	if err := f.st.CreateThreadMCPServer(chat, "crm", mcpSrv.URL, "", store.ApprovalAuto); err != nil {
 		t.Fatal(err)
 	}
-	servers, _ := f.st.ListMCPServers(f.owner)
-	if err := f.st.SetAgentMCP(a.ID, f.owner, []store.AgentTool{{ServerID: servers[0].ID}}); err != nil {
+	if err := f.eng.SetAlarm(chat.ID, time.Now().Add(time.Hour), "look for new orders", 60, store.ByUser); err != nil {
 		t.Fatal(err)
 	}
-
-	run := func() int64 {
-		t.Helper()
-		id, err := f.eng.RunAgent(a, "go")
-		if err != nil {
-			t.Fatal(err)
+	down := func(runID int64) string {
+		msgs, _ := f.st.RunMessages(runID)
+		if len(msgs) == 0 {
+			t.Fatalf("run %d has no messages", runID)
 		}
-		if r := waitRun(t, f.st, id); r.Status != store.RunDone {
-			t.Fatalf("run ended as %s: %s", r.Status, r.Error)
-		}
-		return id
-	}
-	// The note is written just after the run is marked finished, so give it a moment.
-	notes := func(want int) []store.FeedPost {
-		t.Helper()
-		var posts []store.FeedPost
-		for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-			posts, _, _ = f.st.ListFeed(f.owner, store.FeedFilter{View: store.FeedViewMine})
-			if len(posts) == want || time.Now().After(deadline) {
-				break
-			}
-		}
-		if len(posts) != want {
-			t.Fatalf("feed has %d posts, want %d: %+v", len(posts), want, posts)
-		}
-		return posts
-	}
-	state := func() store.AgentRow {
-		rows, _ := f.st.ListAgents(f.owner)
-		return rows[0]
+		return msgs[0].RunDown
 	}
 
-	run() // all is well: nothing is said
-	notes(0)
-	if s := state(); s.State() != store.AgentOK {
-		t.Fatalf("a healthy agent is %q", s.State())
+	r := ring(t, f, chat.ID) // all is well: nothing is said
+	if r.Status != store.RunDone || down(r.ID) != "" {
+		t.Fatalf("a healthy wake-up: %s, down %q", r.Status, down(r.ID))
 	}
 
 	mcpSrv.Close() // the tool server goes down
-	id := run()
-	posts := notes(1)
-	if p := posts[0]; p.Notice != store.FeedNoticeProblem || p.ActorName != "Helper" || p.AgentID != a.ID || p.Public ||
-		!strings.Contains(p.Body, "Could not reach the tool server crm") {
-		t.Fatalf("problem post = %+v", p)
+	r = ring(t, f, chat.ID)
+	if r.Status != store.RunDone {
+		t.Fatalf("the wake-up ended as %s: %s", r.Status, r.Error)
 	}
-	if out, _ := f.st.LastRunOutcome(a.ThreadID, 0); out == nil || out.ID != id || out.ToolsDown != "crm" || !out.Bad() {
-		t.Fatalf("the run does not record the unreachable server: %+v", out)
+	if got := down(r.ID); got != "crm" {
+		t.Fatalf("the wake-up records %q as unreachable, want crm", got)
 	}
-	if msgs, _ := f.st.RunMessages(id); len(msgs) == 0 || msgs[0].RunDown != "crm" {
-		t.Error("the run's messages do not carry the unreachable server")
+	if text := ToolsDownText("crm"); !strings.Contains(text, "Could not reach the tool server crm") {
+		t.Fatalf("text = %q", text)
 	}
-	if s := state(); s.State() != store.AgentWarn || s.StateLabel() != "Could not reach a tool server" {
-		t.Fatalf("agent with a server down is %q (%s)", s.State(), s.StateLabel())
+	if text := ToolsDownText("crm, mail"); !strings.Contains(text, "the tool servers crm, mail") {
+		t.Fatalf("text for two = %q", text)
 	}
-
-	run() // still down: no second post
-	run()
-	notes(1)
-
-	// These notes are Knitnox's, not the agent's: they do not use up its posts per day.
-	if n := f.st.FeedAgentPostsSince(a.ID, "2000-01-01 00:00:00"); n != 0 {
-		t.Errorf("health notes count as %d of the agent's own posts", n)
+	// It was not a failure: the alarm keeps a clean record.
+	if a, _ := f.st.AlarmFor(chat.ID); a == nil || a.Fails != 0 || a.Paused {
+		t.Fatalf("the alarm after a wake-up without a tool server = %+v", a)
 	}
-
-	f.st.SetAgentMCP(a.ID, f.owner, nil) // the owner unticks the broken server: the next run is fine
-	run()
-	posts = notes(2)
-	if p := posts[0]; p.Notice != store.FeedNoticeRecovered || !strings.Contains(p.Body, "Working again") {
-		t.Fatalf("recovery post = %+v", p)
+	// A turn somebody sent says it the same way.
+	id := mustSubmit(t, f, chat.ID, f.owner, "any orders?")
+	waitRun(t, f.st, id)
+	if got := down(id); got != "crm" {
+		t.Fatalf("a turn records %q as unreachable, want crm", got)
 	}
-	if s := state(); s.State() != store.AgentOK {
-		t.Fatalf("a recovered agent is %q", s.State())
-	}
-	run() // and stays quiet while things work
-	notes(2)
 }
 
-// A run that breaks is reported the same way, once.
-func TestAgentHealthAfterFailedRuns(t *testing.T) {
-	llm, _ := fakeLLM(t, 0)
-	f := setup(t, llm.URL)
-	a := newAgent(t, f, store.Agent{Name: "Helper", Instructions: "Help."})
-	llm.Close() // the model cannot be reached: every run fails
+// An alarm whose wake-ups keep failing pauses itself and says so in the chat,
+// once. A wake-up that worked in between starts the count again.
+func TestAlarmPausesAfterFailedWakeUps(t *testing.T) {
+	var broken atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if broken.Load() {
+			http.Error(w, "this key is not valid", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	t.Cleanup(srv.Close)
+	f := setup(t, srv.URL)
+	chat := newChat(t, f)
+	if err := f.eng.SetAlarm(chat.ID, time.Now().Add(time.Hour), "look for new orders", 60, store.ByUser); err != nil {
+		t.Fatal(err)
+	}
+	alarm := func() *store.Alarm {
+		a, err := f.st.AlarmFor(chat.ID)
+		if err != nil || a == nil {
+			t.Fatalf("the chat lost its alarm: %v", err)
+		}
+		return a
+	}
+	fails := func(want int) {
+		t.Helper()
+		eventually(t, "the alarm counts its failed wake-ups", func() bool { return alarm().Fails == want })
+	}
+	notices := func() int {
+		msgs, _ := f.st.ListMessages(chat.ID, 200)
+		n := 0
+		for _, m := range msgs {
+			if m.Role == "assistant" && strings.Contains(m.Content, "The alarm of this chat is paused") {
+				n++
+			}
+		}
+		return n
+	}
 
-	for range 2 {
-		id, err := f.eng.RunAgent(a, "go")
-		if err != nil {
-			t.Fatal(err)
+	broken.Store(true)
+	for i := 1; i < store.AlarmMaxFails; i++ {
+		if r := ring(t, f, chat.ID); r.Status != store.RunFailed {
+			t.Fatalf("wake-up %d ended as %s", i, r.Status)
 		}
-		if r := waitRun(t, f.st, id); r.Status != store.RunFailed {
-			t.Fatalf("run ended as %s", r.Status)
+		fails(i)
+	}
+	// One that works: the count starts again.
+	broken.Store(false)
+	if r := ring(t, f, chat.ID); r.Status != store.RunDone {
+		t.Fatalf("the wake-up ended as %s: %s", r.Status, r.Error)
+	}
+	fails(0)
+
+	broken.Store(true)
+	for i := 1; i <= store.AlarmMaxFails; i++ {
+		if alarm().Paused {
+			t.Fatalf("the alarm paused after %d failed wake-ups, want %d", i-1, store.AlarmMaxFails)
 		}
+		ring(t, f, chat.ID)
+		fails(i)
 	}
-	var posts []store.FeedPost
-	for deadline := time.Now().Add(2 * time.Second); len(posts) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		posts, _, _ = f.st.ListFeed(f.owner, store.FeedFilter{View: store.FeedViewMine})
+	eventually(t, "the chat says that its alarm is paused", func() bool { return alarm().Paused && notices() == 1 })
+
+	// Paused: it does not ring by itself, however late it is.
+	if err := f.st.MoveAlarm(chat.ID, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond) // a second post would arrive now
-	posts, _, _ = f.st.ListFeed(f.owner, store.FeedFilter{View: store.FeedViewMine})
-	if len(posts) != 1 || posts[0].Notice != store.FeedNoticeProblem || !strings.Contains(posts[0].Body, "The last run could not finish") {
-		t.Fatalf("posts after two failed runs = %+v", posts)
+	if n := f.eng.RunDueAlarms(); n != 0 {
+		t.Fatalf("a paused alarm rang (%d)", n)
+	}
+	// The owner may still ring it by hand; another failure adds no second notice.
+	ring(t, f, chat.ID)
+	time.Sleep(100 * time.Millisecond)
+	if a := alarm(); !a.Paused || notices() != 1 {
+		t.Fatalf("after one more failed wake-up: %+v, %d notices", a, notices())
+	}
+
+	// Switched on again, it starts with a clean record and rings.
+	broken.Store(false)
+	if err := f.st.PauseAlarm(chat.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if a := alarm(); a.Paused || a.Fails != 0 {
+		t.Fatalf("switched on again: %+v", a)
+	}
+	if n := f.eng.RunDueAlarms(); n != 1 {
+		t.Fatalf("the alarm did not ring after it was switched on again (%d)", n)
+	}
+	if r := waitThreadIdle(t, f, chat.ID); !r.IsAlarm() || r.Status != store.RunDone {
+		t.Fatalf("the wake-up after switching on: %s %s", r.Kind, r.Status)
 	}
 }

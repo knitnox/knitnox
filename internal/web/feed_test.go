@@ -25,16 +25,17 @@ func (c *client) hxGet(path string) (int, string) {
 	return r.StatusCode, string(b)
 }
 
-// The Feed page: write, change, share, delete and restore posts. A private
-// post is never shown to anyone else, and only its owner can touch a post.
-func TestFeedPageAndPermissions(t *testing.T) {
+// The Feed page: write, change, delete and restore posts. Posts are the
+// owner's alone: there is no sharing, and nothing is reachable without a session.
+func TestFeedPage(t *testing.T) {
 	a := newApp(t)
-	alice := a.register("alice") // admin
-	bob := a.register("bob")
+	alice := a.owner()
+	visitor := a.visitor()
+	visitor.csrf = alice.csrf
 
 	page := alice.get("/feed")
 	for _, want := range []string{`href="/feed" class="sb-link is-active" aria-current="page"`, "Let the AI post", `data-toggle="#add"`,
-		"Your feed is empty", `href="/feed/settings"`, `id="feed-list"`, `name="body"`, `value="public"`, `href="/feed"`} {
+		"Your feed is empty", `href="/feed/settings"`, `id="feed-list"`, `name="body"`, "Only you will see this post", `href="/feed"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("empty Feed page is missing %q", want)
 		}
@@ -42,7 +43,7 @@ func TestFeedPageAndPermissions(t *testing.T) {
 
 	code, card := alice.hx("/feed", url.Values{"body": {"  The van is booked for Friday.  "}, "report": {"## Details\nFriday at nine."}})
 	if code != http.StatusOK || !strings.Contains(card, `id="fp-1"`) || !strings.Contains(card, "The van is booked for Friday.") ||
-		!strings.Contains(card, "Only you") || !strings.Contains(card, "Read the full report") || strings.Contains(card, "Seen by") {
+		!strings.Contains(card, "Read the full report") || strings.Contains(card, "Seen by") || strings.Contains(card, "Shared") {
 		t.Fatalf("create: %d %s", code, card)
 	}
 	if code, _ := alice.hx("/feed", url.Values{"body": {"  "}}); code != http.StatusBadRequest {
@@ -59,71 +60,44 @@ func TestFeedPageAndPermissions(t *testing.T) {
 		t.Fatal("post text reached the page as markup")
 	}
 
-	// Bob sees only what alice shared, and it counts as seen once, however often he looks.
-	for range 2 {
-		page = bob.get("/feed")
+	// Asking for a shared post makes a private one: there is nobody to share with.
+	if p, _ := a.st.FeedPostByID(alice.id, 2); p.Public {
+		t.Fatal("a post was shared")
 	}
-	if !strings.Contains(page, "the printer works again") || strings.Contains(page, "van is booked") || !strings.Contains(page, ">alice<") {
-		t.Fatal("bob's feed does not show exactly alice's shared post")
+	if p := alice.get("/feed"); strings.Contains(p, `value="public"`) || strings.Contains(p, ">Shared<") || strings.Contains(p, "/share") || strings.Contains(p, "view=public") {
+		t.Fatal("the Feed still offers sharing")
 	}
-	if strings.Contains(page, `hx-post="/feed/p/2/delete"`) || strings.Contains(page, `hx-post="/feed/p/2/unshare"`) {
-		t.Fatal("bob is offered actions on alice's post")
-	}
-	if p, _ := a.st.FeedPostByID(alice.id, 2); p.Reads != 1 {
-		t.Fatalf("reads = %d, want 1", p.Reads)
-	}
-	if p := alice.get("/feed?view=mine"); !strings.Contains(p, "Seen by 1 person") {
-		t.Error("alice is not told that one person saw her shared post")
-	}
-	alice.get("/feed") // her own look does not count
-	if p, _ := a.st.FeedPostByID(alice.id, 2); p.Reads != 1 {
-		t.Errorf("the owner's own look was counted: %d", p.Reads)
-	}
-	if p := bob.get("/feed?view=mine"); strings.Contains(p, "printer") || !strings.Contains(p, "Your feed is empty") {
-		t.Error("bob's “Mine” view is wrong")
-	}
-
-	// Bob cannot reach alice's private post, or change any of her posts, by id.
-	for _, path := range []string{"/feed/p/1", "/feed/p/1/edit", "/feed/p/2/edit", "/feed/p/1/picture.svg"} {
-		if code := bob.getStatus(path); code != http.StatusNotFound {
-			t.Errorf("bob GET %s = %d, want 404", path, code)
+	for _, path := range []string{"/feed/p/1/share", "/feed/p/1/unshare"} {
+		if code, _, _ := alice.post(path, url.Values{"public": {"1"}}); code != http.StatusNotFound && code != http.StatusMethodNotAllowed {
+			t.Errorf("POST %s = %d, want it gone", path, code)
 		}
-	}
-	if code := bob.getStatus("/feed/p/2"); code != http.StatusOK {
-		t.Errorf("bob cannot open the shared post: %d", code)
-	}
-	for _, path := range []string{"/feed/p/2", "/feed/p/2/share", "/feed/p/2/delete", "/feed/p/2/restore", "/feed/p/2/purge", "/feed/p/1/share"} {
-		if code, _, _ := bob.post(path, url.Values{"body": {"hacked"}, "public": {"1"}}); code != http.StatusNotFound {
-			t.Errorf("bob POST %s = %d, want 404", path, code)
-		}
-	}
-	if code, _, _ := bob.post("/feed/p/2/unshare", nil); code != http.StatusForbidden {
-		t.Errorf("a member used the admin action: %d", code)
-	}
-	if p, _ := a.st.FeedPostByID(alice.id, 2); p.Body != "Hello everyone, the printer works again." || !p.Public || p.InBin() {
-		t.Fatalf("alice's post changed: %+v", p)
 	}
 	if p, _ := a.st.FeedPostByID(alice.id, 1); p.Public {
-		t.Fatal("bob shared alice's private post")
+		t.Fatal("a post was shared through the old address")
 	}
 
-	// Change in place, share, make private again.
+	// Without a session nothing is read or changed.
+	for _, path := range []string{"/feed", "/feed/p/1", "/feed/p/1/edit", "/feed/p/1/picture.svg", "/feed/settings"} {
+		if code := visitor.getStatus(path); code == http.StatusOK {
+			t.Errorf("visitor GET %s = %d", path, code)
+		}
+	}
+	for _, path := range []string{"/feed", "/feed/p/2", "/feed/p/2/delete", "/feed/p/2/restore", "/feed/p/2/purge"} {
+		if code, _, _ := visitor.post(path, url.Values{"body": {"hacked"}}); code != http.StatusUnauthorized {
+			t.Errorf("visitor POST %s = %d, want 401", path, code)
+		}
+	}
+	if p, _ := a.st.FeedPostByID(alice.id, 2); p.Body != "Hello everyone, the printer works again." || p.InBin() {
+		t.Fatalf("the post changed: %+v", p)
+	}
+
+	// Change in place.
 	if form := alice.get("/feed/p/1/edit"); !strings.Contains(form, `hx-post="/feed/p/1"`) || !strings.Contains(form, "The van is booked for Friday.") || !strings.Contains(form, "Friday at nine.") {
 		t.Errorf("edit form: %s", form)
 	}
 	code, card = alice.hx("/feed/p/1", url.Values{"body": {"The bakery order moved to Monday."}, "report": {""}})
 	if code != http.StatusOK || !strings.Contains(card, "moved to Monday") || strings.Contains(card, "Read the full report") || !strings.Contains(card, "changed") {
 		t.Fatalf("update: %d %s", code, card)
-	}
-	if _, card = alice.hx("/feed/p/1/share", url.Values{"public": {"1"}}); !strings.Contains(card, "Shared") || !strings.Contains(card, "Make it private again") {
-		t.Fatalf("share: %s", card)
-	}
-	if !strings.Contains(bob.get("/feed"), "moved to Monday") {
-		t.Error("a shared post does not reach bob")
-	}
-	alice.hx("/feed/p/1/share", url.Values{"public": {"0"}})
-	if strings.Contains(bob.get("/feed"), "moved to Monday") {
-		t.Fatal("a post made private again is still shown to bob")
 	}
 
 	// Delete leaves a line with Undo; the bin keeps the post; purge is final.
@@ -149,54 +123,15 @@ func TestFeedPageAndPermissions(t *testing.T) {
 	if _, err := a.st.FeedPostByID(alice.id, 1); err == nil {
 		t.Fatal("a purged post still exists")
 	}
-
-	// A deleted shared post is gone for everyone at once.
-	alice.hx("/feed/p/2/delete", nil)
-	if strings.Contains(bob.get("/feed"), "printer") || bob.getStatus("/feed/p/2") != http.StatusNotFound {
-		t.Fatal("a binned post is still public")
-	}
-	alice.hx("/feed/p/2/restore", nil)
-
-	// An admin can take someone's post out of the public feed; its owner keeps it.
-	bob.hx("/feed", url.Values{"body": {"Bob's shared post."}, "visibility": {"public"}})
-	bobs, _, _ := a.st.ListFeed(bob.id, store.FeedFilter{View: store.FeedViewMine})
-	item := fmt.Sprintf("/feed/p/%d", bobs[0].ID)
-	if p := alice.get("/feed"); !strings.Contains(p, `hx-post="`+item+`/unshare"`) || strings.Contains(p, `hx-post="`+item+`/delete"`) {
-		t.Fatal("the admin is not offered exactly “take out of the public feed” on bob's post")
-	}
-	if code, gone := alice.hx(item+"/unshare", nil); code != http.StatusOK || !strings.Contains(gone, "Taken out of the public feed") {
-		t.Fatalf("unshare: %d %s", code, gone)
-	}
-	if p, err := a.st.FeedPostByID(bob.id, bobs[0].ID); err != nil || p.Public || p.InBin() {
-		t.Fatalf("after the admin's action bob's post = %+v, %v", p, err)
-	}
-
-	// When the server does not allow sharing, everyone sees only their own posts.
-	st, _ := a.st.LoadSettings()
-	st.FeedPublic = false
-	a.st.SaveSettings(st)
-	if p := bob.get("/feed?view=all"); strings.Contains(p, "printer") || strings.Contains(p, `value="public"`) || strings.Contains(p, ">Shared<") {
-		t.Fatal("shared posts are shown although sharing is turned off")
-	}
-	if code := bob.getStatus("/feed/p/2"); code != http.StatusNotFound {
-		t.Errorf("a shared post can be opened although sharing is off: %d", code)
-	}
-	bob.hx("/feed", url.Values{"body": {"Tried to share."}, "visibility": {"public"}})
-	if posts, _, _ := a.st.ListFeed(bob.id, store.FeedFilter{View: store.FeedViewMine}); posts[0].Public {
-		t.Fatal("a post was shared although sharing is turned off")
-	}
-	if code, _ := bob.hx(fmt.Sprintf("/feed/p/%d/share", bobs[0].ID), url.Values{"public": {"1"}}); code != http.StatusForbidden {
-		t.Errorf("sharing while it is turned off: %d", code)
-	}
 }
 
 // The first page holds 20 posts, each next step 10 more; new posts are counted
 // and fetched apart, so the page can announce them instead of moving.
 func TestFeedPagingAndNewPosts(t *testing.T) {
 	a := newApp(t)
-	alice := a.register("alice")
+	alice := a.owner()
 	for i := 1; i <= 35; i++ {
-		if _, err := a.st.CreateFeedPost(alice.id, store.FeedPostInput{Body: fmt.Sprintf("Post number %d.", i)}, store.FeedActor{Kind: store.FeedByAgent, Name: "Scout"}); err != nil {
+		if _, err := a.st.CreateFeedPost(alice.id, store.FeedPostInput{Body: fmt.Sprintf("Post number %d.", i)}, store.FeedActor{Kind: store.FeedByAI}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -210,7 +145,7 @@ func TestFeedPagingAndNewPosts(t *testing.T) {
 	}
 	page := alice.get("/feed")
 	if cards(page) != 20 || !strings.Contains(page, "Post number 35.") || strings.Contains(page, "Post number 15.") ||
-		!strings.Contains(page, `hx-get="/feed/more?before=16&view=all"`) || !strings.Contains(page, ">New<") {
+		!strings.Contains(page, `hx-get="/feed/more?before=16&view=mine"`) || !strings.Contains(page, ">New<") {
 		t.Fatalf("first page: %d cards", cards(page))
 	}
 	// Looking at the feed clears the count; the posts are not “new” the second time.
@@ -221,40 +156,40 @@ func TestFeedPagingAndNewPosts(t *testing.T) {
 		t.Error("posts are still marked new on the second look")
 	}
 
-	code, more := alice.hxGet("/feed/more?before=16&view=all")
-	if code != http.StatusOK || cards(more) != 10 || !strings.Contains(more, "Post number 15.") || !strings.Contains(more, "/feed/more?before=6&view=all") {
+	code, more := alice.hxGet("/feed/more?before=16&view=mine")
+	if code != http.StatusOK || cards(more) != 10 || !strings.Contains(more, "Post number 15.") || !strings.Contains(more, "/feed/more?before=6&view=mine") {
 		t.Fatalf("second step: %d, %d cards", code, cards(more))
 	}
-	if _, last := alice.hxGet("/feed/more?before=6&view=all"); cards(last) != 5 || strings.Contains(last, "feed-more") {
+	if _, last := alice.hxGet("/feed/more?before=6&view=mine"); cards(last) != 5 || strings.Contains(last, "feed-more") {
 		t.Fatalf("last step: %d cards", cards(last))
 	}
-	if code, _ := alice.hxGet("/feed/more?view=all"); code != http.StatusBadRequest {
+	if code, _ := alice.hxGet("/feed/more?view=mine"); code != http.StatusBadRequest {
 		t.Errorf("more without a position: %d", code)
 	}
 
 	// Two posts arrive. The count says so; fetching them brings exactly those two.
 	a.st.CreateFeedPost(alice.id, store.FeedPostInput{Body: "Fresh one."}, store.FeedActor{Kind: store.FeedByAI})
-	a.st.CreateFeedPost(alice.id, store.FeedPostInput{Body: "Fresh two."}, store.FeedActor{Kind: store.FeedByAgent, Name: "Scout"})
+	a.st.CreateFeedPost(alice.id, store.FeedPostInput{Body: "Fresh two."}, store.FeedActor{Kind: store.FeedByAI})
 	var count struct{ N int }
-	json.Unmarshal([]byte(alice.get("/feed/count?after=35&view=all")), &count)
+	json.Unmarshal([]byte(alice.get("/feed/count?after=35&view=mine")), &count)
 	if count.N != 2 {
 		t.Fatalf("count = %d, want 2", count.N)
 	}
-	json.Unmarshal([]byte(alice.get("/feed/count?after=35&view=all&from=ai")), &count)
-	if count.N != 1 {
-		t.Errorf("count for the AI only = %d, want 1", count.N)
+	json.Unmarshal([]byte(alice.get("/feed/count?after=35&view=mine&from=user")), &count)
+	if count.N != 0 {
+		t.Errorf("count for people only = %d, want 0", count.N)
 	}
-	_, fresh := alice.hxGet("/feed/new?after=35&view=all")
+	_, fresh := alice.hxGet("/feed/new?after=35&view=mine")
 	if cards(fresh) != 2 || !strings.Contains(fresh, "Fresh one.") || !strings.Contains(fresh, "Fresh two.") || strings.Contains(fresh, "feed-more") || !strings.Contains(fresh, ">New<") {
 		t.Fatalf("new posts: %s", fresh)
 	}
 
-	// Filters: by kind of author, by agent, by word.
-	if p := alice.get("/feed?from=ai"); cards(p) != 1 || !strings.Contains(p, "Fresh one.") {
+	// Filters: by kind of author, by word.
+	if p := alice.get("/feed?from=ai"); cards(p) != 20 || !strings.Contains(p, "Fresh two.") || !strings.Contains(p, "from=ai") {
 		t.Error("the “AI in chats” filter is wrong")
 	}
-	if p := alice.get("/feed?agent=Scout"); cards(p) != 20 || strings.Contains(p, "Fresh one.") || !strings.Contains(p, "agent=Scout") {
-		t.Error("the agent filter is wrong")
+	if p := alice.get("/feed?agent=Scout"); cards(p) != 20 || strings.Contains(p, "agent=") || strings.Contains(p, "All agents") {
+		t.Error("the Feed still knows agents")
 	}
 	if p := alice.get("/feed?q=number+7."); cards(p) != 1 || !strings.Contains(p, "Post number 7.") {
 		t.Error("finding a post by word is wrong")
@@ -268,8 +203,7 @@ func TestFeedPagingAndNewPosts(t *testing.T) {
 // only handed out as an image that can do nothing.
 func TestFeedChartAndPicture(t *testing.T) {
 	a := newApp(t)
-	alice := a.register("alice")
-	bob := a.register("bob")
+	alice := a.owner()
 	chart := &store.FeedChart{Type: "bar", Title: `Visits <b>`, Unit: "%", Labels: []string{`Mon"><script>`, "Tue"}, Values: []float64{12.5, -3}}
 	evil := `<svg viewBox="0 0 10 10"><script>alert(document.cookie)</script><circle r="4"/></svg>`
 	id, err := a.st.CreateFeedPost(alice.id, store.FeedPostInput{Body: "Numbers.", Chart: chart, SVG: evil}, store.FeedActor{Kind: store.FeedByAI})
@@ -296,8 +230,8 @@ func TestFeedChartAndPicture(t *testing.T) {
 		!strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "sandbox") || strings.Contains(csp, "script-src") {
 		t.Fatalf("picture headers: %q, %q", ct, csp)
 	}
-	if code := bob.getStatus(fmt.Sprintf("/feed/p/%d/picture.svg", id)); code != http.StatusNotFound {
-		t.Errorf("bob can load the picture of a private post: %d", code)
+	if code := a.visitor().getStatus(fmt.Sprintf("/feed/p/%d/picture.svg", id)); code == http.StatusOK {
+		t.Errorf("a visitor can load the picture of a post: %d", code)
 	}
 
 	line := drawFeedChart(store.FeedChart{Type: "line", Labels: []string{"a", "b", "c"}, Values: []float64{1, 5, 3}})
@@ -306,51 +240,21 @@ func TestFeedChartAndPicture(t *testing.T) {
 	}
 }
 
-// Who may post: the user's switch for the AI in chats, and one switch and a
-// daily limit per agent, set by the agent's owner only.
+// Who may post: the owner's switch for the AI in the chats.
 func TestFeedSwitches(t *testing.T) {
 	a := newApp(t)
-	alice := a.register("alice")
-	bob := a.register("bob")
+	alice := a.owner()
+	if a.st.FeedEnabled(alice.id) {
+		t.Fatal("the AI may post before the owner said so")
+	}
 
 	if code, _, h := alice.post("/feed/settings", url.Values{"enabled": {"1"}}); code != http.StatusSeeOther || h.Get("Location") != "/feed/settings?done=on" {
 		t.Fatalf("turn on: %d %s", code, h.Get("Location"))
 	}
-	if !a.st.FeedEnabled(alice.id) || a.st.FeedEnabled(bob.id) {
-		t.Fatal("the switch did not change exactly alice's setting")
+	if !a.st.FeedEnabled(alice.id) {
+		t.Fatal("the switch did not change the setting")
 	}
 	if p := alice.get("/feed/settings?done=on"); !strings.Contains(p, "The AI can now post to your feed") || !strings.Contains(p, "Turn off") {
 		t.Error("the page does not show that the AI may post now")
-	}
-
-	aid, err := a.st.CreateAgent(&store.Agent{UserID: alice.id, Name: "Scout", Instructions: "Look.", MaxSteps: 5, DailyRuns: 5, HistoryRuns: 3}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	access := fmt.Sprintf("/agents/%d/settings", aid)
-	form := func(more url.Values) url.Values {
-		v := url.Values{"name": {"Scout"}, "instructions": {"Look."}}
-		for k, val := range more {
-			v[k] = val
-		}
-		return v
-	}
-	if ag, _ := a.st.AgentByID(aid); ag.FeedAccess != store.FeedAccessNone || ag.FeedDaily != store.FeedDailyDef {
-		t.Fatalf("a new agent starts with feed access %q, %d a day", ag.FeedAccess, ag.FeedDaily)
-	}
-	code, _ := alice.hx(access, form(url.Values{"feed_post": {"1"}, "feed_daily": {"999"}}))
-	panel := alice.get(fmt.Sprintf("/agents/%d/panel", aid))
-	if code != http.StatusOK || !strings.Contains(panel, `name="feed_post" value="1" checked`) || !strings.Contains(panel, `name="feed_daily" type="number" min="1" max="50" value="50"`) {
-		t.Fatalf("allow: %d", code)
-	}
-	if ag, _ := a.st.AgentByID(aid); ag.FeedAccess != store.FeedAccessPost || ag.FeedDaily != store.FeedDailyMax {
-		t.Fatalf("after allowing: %q, %d", ag.FeedAccess, ag.FeedDaily)
-	}
-	if code, _ := bob.hx(access, form(url.Values{"feed_post": {"1"}})); code != http.StatusNotFound {
-		t.Errorf("bob changed alice's agent: %d", code)
-	}
-	alice.hx(access, form(url.Values{"feed_daily": {"3"}})) // the box unticked
-	if ag, _ := a.st.AgentByID(aid); ag.FeedAccess != store.FeedAccessNone || ag.FeedDaily != 3 {
-		t.Fatalf("after stopping: %q, %d", ag.FeedAccess, ag.FeedDaily)
 	}
 }

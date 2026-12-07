@@ -8,10 +8,11 @@ import (
 	"strings"
 )
 
-// Long-term memory. A memory is one short fact. It can be "about" things
-// (entities: people, places, projects) and can state connections between
-// them (relations: Sam -works at-> Acme Bakery). Every row belongs to one
-// owner, a person or a group (MemOwner), and every query here filters by it.
+// Memory. A memory is one short fact. It can be "about" things (entities:
+// people, places, projects) and can state connections between them (relations:
+// Sam -works at-> Acme Bakery). Every row belongs to one chat (MemOwner), and
+// every query here filters by it. A chat may also read, never change, the
+// memory of the other chats (AllChats).
 
 // Limits applied wherever a memory is created or edited.
 const (
@@ -31,74 +32,56 @@ const (
 // ErrEmptyMemory is returned when a memory has no text.
 var ErrEmptyMemory = errors.New("a memory needs some text")
 
-// MemorySettings is one user's memory switch and optional own embedding model.
-type MemorySettings struct {
-	Enabled         bool   // the AI may read and write this user's memory
-	EmbedProviderID int64  // 0 = use the server's embedding model
-	EmbedModel      string // model id at that provider
-	EmbedDimensions int    // 0 = the model's own size
-}
-
-func (s *Store) MemorySettingsFor(userID int64) (MemorySettings, error) {
-	var ms MemorySettings
-	err := s.DB.QueryRow(`SELECT enabled, COALESCE(embed_provider_id, 0), embed_model, embed_dimensions
-		FROM memory_settings WHERE user_id = ?`, userID).
-		Scan(&ms.Enabled, &ms.EmbedProviderID, &ms.EmbedModel, &ms.EmbedDimensions)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ms, nil
-	}
-	return ms, err
-}
-
-func (s *Store) SaveMemorySettings(userID int64, ms MemorySettings) error {
-	var pid any
-	if ms.EmbedProviderID > 0 {
-		pid = ms.EmbedProviderID
-	}
-	_, err := s.DB.Exec(`INSERT INTO memory_settings(user_id, enabled, embed_provider_id, embed_model, embed_dimensions)
-		VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled,
-		embed_provider_id = excluded.embed_provider_id, embed_model = excluded.embed_model,
-		embed_dimensions = excluded.embed_dimensions`,
-		userID, b2i(ms.Enabled), pid, strings.TrimSpace(ms.EmbedModel), max(ms.EmbedDimensions, 0))
-	return err
-}
-
-// MemoryEnabled reports whether the AI may use this user's memory.
-func (s *Store) MemoryEnabled(userID int64) bool {
-	ms, err := s.MemorySettingsFor(userID)
-	return err == nil && ms.Enabled
-}
-
-// MemOwner says whose memory is meant. Every person has one (GroupID 0) and
-// every group has one of its own. A group's rows carry the id of the group's
-// owner in user_id, so every query can filter on both columns alike.
+// MemOwner says whose memory is meant. Every chat has one of its own: its rows
+// carry the chat's id in thread_id and the id of the chat's owner in user_id.
+// ThreadID 0 means "every chat": that is only for reading, and nothing can be
+// saved to it.
 type MemOwner struct {
-	UserID  int64
-	GroupID int64 // 0 = the person's own memory
+	UserID   int64
+	ThreadID int64
 }
 
-// UserMemory is a person's own memory.
-func UserMemory(userID int64) MemOwner { return MemOwner{UserID: userID} }
+// ThreadMemory is the memory of one chat.
+func ThreadMemory(t *Thread) MemOwner { return MemOwner{UserID: t.OwnerUserID, ThreadID: t.ID} }
 
-// GroupMemory is the memory of a group. It belongs to the group, not to any
-// member: only the AI writes to it, in that group's chat.
-func GroupMemory(t *Thread) MemOwner { return MemOwner{UserID: t.OwnerUserID, GroupID: t.ID} }
+// AllChats is the memory of all chats together, for reading.
+func AllChats(userID int64) MemOwner { return MemOwner{UserID: userID} }
+
+// Wide reports whether o spans several chats (see AllChats).
+func (o MemOwner) Wide() bool { return o.ThreadID == 0 }
+
+// cond is the SQL that limits rows to o; a is the table alias with its dot
+// ("m.") or "". It always takes two arguments: o.UserID and o.arg().
+func (o MemOwner) cond(a string) string {
+	if o.Wide() {
+		return a + `user_id = ? AND ` + a + `thread_id IN (SELECT id FROM threads WHERE owner_user_id = ?)`
+	}
+	return a + `user_id = ? AND ` + a + `thread_id = ?`
+}
+
+func (o MemOwner) arg() int64 {
+	if o.Wide() {
+		return o.UserID
+	}
+	return o.ThreadID
+}
+
+// ErrReadOnlyMemory is returned when something is saved to several chats at once.
+var ErrReadOnlyMemory = errors.New("a memory is saved to one chat")
 
 // Owner is the memory this row belongs to.
-func (m *Memory) Owner() MemOwner { return MemOwner{UserID: m.UserID, GroupID: m.GroupID} }
+func (m *Memory) Owner() MemOwner { return MemOwner{UserID: m.UserID, ThreadID: m.ThreadID} }
 
 // Memory is one remembered fact with the things it is about.
 type Memory struct {
 	ID             int64
 	UserID         int64
-	GroupID        int64 // 0 = a person's own memory; else the group it belongs to
-	SaidBy         int64 // group memories: whose message made the AI save it (0 = unknown, or the account is gone)
-	SaidByName     string
+	ThreadID       int64 // the chat whose memory this is
+	ThreadTitle    string
 	Content        string
 	Source         string // user | ai
 	SourceThreadID int64  // chat it was saved in (0 = none, or the chat is gone)
 	SourceTitle    string
-	Pinned         bool
 	Indexed        bool // has a vector for smart search
 	CreatedAt      string
 	UpdatedAt      string
@@ -110,6 +93,7 @@ type Memory struct {
 // MemoryEntity is a thing memories talk about.
 type MemoryEntity struct {
 	ID       int64
+	ThreadID int64 // the chat whose memory it is in
 	Name     string
 	Memories int // memories about it
 	Links    int // connections to other things
@@ -140,8 +124,6 @@ type MemoryInput struct {
 	Relations []RelationInput
 	Source    string // MemoryFromUser (default) or MemoryFromAI; ignored on update
 	ThreadID  int64  // chat it was saved in; ignored on update
-	Pinned    bool   // ignored on update
-	SaidBy    int64  // group memories: the person whose message this came from; ignored on update
 }
 
 func cleanName(s string) string {
@@ -185,12 +167,12 @@ func (in *MemoryInput) normalize() {
 // entityID returns the id of the user's entity with this name, creating it if needed.
 func entityID(tx *sql.Tx, o MemOwner, name string) (int64, error) {
 	key := strings.ToLower(name)
-	if _, err := tx.Exec(`INSERT INTO memory_entities(user_id, group_id, name, name_key) VALUES (?, ?, ?, ?)
-		ON CONFLICT(user_id, group_id, name_key) DO NOTHING`, o.UserID, o.GroupID, name, key); err != nil {
+	if _, err := tx.Exec(`INSERT INTO memory_entities(user_id, thread_id, name, name_key) VALUES (?, ?, ?, ?)
+		ON CONFLICT(user_id, thread_id, name_key) DO NOTHING`, o.UserID, o.ThreadID, name, key); err != nil {
 		return 0, err
 	}
 	var id int64
-	err := tx.QueryRow(`SELECT id FROM memory_entities WHERE user_id = ? AND group_id = ? AND name_key = ?`, o.UserID, o.GroupID, key).Scan(&id)
+	err := tx.QueryRow(`SELECT id FROM memory_entities WHERE `+o.cond("")+` AND name_key = ?`, o.UserID, o.arg(), key).Scan(&id)
 	return id, err
 }
 
@@ -233,8 +215,8 @@ func linkMemory(tx *sql.Tx, o MemOwner, memoryID int64, in MemoryInput) error {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO memory_relations(user_id, group_id, memory_id, subject_id, predicate, object_id)
-			VALUES (?, ?, ?, ?, ?, ?)`, o.UserID, o.GroupID, memoryID, sid, r.Predicate, oid); err != nil {
+		if _, err := tx.Exec(`INSERT INTO memory_relations(user_id, thread_id, memory_id, subject_id, predicate, object_id)
+			VALUES (?, ?, ?, ?, ?, ?)`, o.UserID, o.ThreadID, memoryID, sid, r.Predicate, oid); err != nil {
 			return err
 		}
 	}
@@ -245,8 +227,8 @@ func linkMemory(tx *sql.Tx, o MemOwner, memoryID int64, in MemoryInput) error {
 }
 
 func dropOrphanEntities(tx *sql.Tx, o MemOwner) error {
-	_, err := tx.Exec(`DELETE FROM memory_entities WHERE user_id = ? AND group_id = ?
-		AND id NOT IN (SELECT entity_id FROM memory_mentions)`, o.UserID, o.GroupID)
+	_, err := tx.Exec(`DELETE FROM memory_entities WHERE `+o.cond("")+`
+		AND id NOT IN (SELECT entity_id FROM memory_mentions)`, o.UserID, o.arg())
 	return err
 }
 
@@ -271,6 +253,9 @@ func (s *Store) CreateMemory(o MemOwner, in MemoryInput) (int64, error) {
 	if in.Content == "" {
 		return 0, ErrEmptyMemory
 	}
+	if o.Wide() {
+		return 0, ErrReadOnlyMemory
+	}
 	source := MemoryFromUser
 	if in.Source == MemoryFromAI {
 		source = MemoryFromAI
@@ -284,12 +269,8 @@ func (s *Store) CreateMemory(o MemOwner, in MemoryInput) (int64, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	var saidBy any
-	if in.SaidBy > 0 {
-		saidBy = in.SaidBy
-	}
-	res, err := tx.Exec(`INSERT INTO memories(user_id, group_id, content, source, source_thread_id, pinned, said_by) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		o.UserID, o.GroupID, in.Content, source, thread, b2i(in.Pinned), saidBy)
+	res, err := tx.Exec(`INSERT INTO memories(user_id, thread_id, content, source, source_thread_id) VALUES (?, ?, ?, ?, ?)`,
+		o.UserID, o.ThreadID, in.Content, source, thread)
 	if err != nil {
 		return 0, err
 	}
@@ -307,13 +288,16 @@ func (s *Store) UpdateMemory(o MemOwner, id int64, in MemoryInput) error {
 	if in.Content == "" {
 		return ErrEmptyMemory
 	}
+	if o.Wide() {
+		return ErrReadOnlyMemory
+	}
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	var old string
-	if err := tx.QueryRow(`SELECT content FROM memories WHERE id = ? AND user_id = ? AND group_id = ?`, id, o.UserID, o.GroupID).Scan(&old); err != nil {
+	if err := tx.QueryRow(`SELECT content FROM memories WHERE id = ? AND `+o.cond(""), id, o.UserID, o.arg()).Scan(&old); err != nil {
 		return notFound(err)
 	}
 	if old != in.Content {
@@ -330,18 +314,16 @@ func (s *Store) UpdateMemory(o MemOwner, id int64, in MemoryInput) error {
 	return tx.Commit()
 }
 
-func (s *Store) SetMemoryPinned(o MemOwner, id int64, pinned bool) error {
-	res, err := s.DB.Exec(`UPDATE memories SET pinned = ? WHERE id = ? AND user_id = ? AND group_id = ?`, b2i(pinned), id, o.UserID, o.GroupID)
-	return affected(res, err)
-}
-
 func (s *Store) DeleteMemory(o MemOwner, id int64) error {
+	if o.Wide() {
+		return ErrReadOnlyMemory
+	}
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`DELETE FROM memories WHERE id = ? AND user_id = ? AND group_id = ?`, id, o.UserID, o.GroupID)
+	res, err := tx.Exec(`DELETE FROM memories WHERE id = ? AND `+o.cond(""), id, o.UserID, o.arg())
 	if err := affected(res, err); err != nil {
 		return err
 	}
@@ -351,17 +333,20 @@ func (s *Store) DeleteMemory(o MemOwner, id int64) error {
 	return tx.Commit()
 }
 
-// DeleteAllMemories wipes a user's whole memory.
+// DeleteAllMemories wipes the whole memory of one chat.
 func (s *Store) DeleteAllMemories(o MemOwner) error {
+	if o.Wide() {
+		return ErrReadOnlyMemory
+	}
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM memories WHERE user_id = ? AND group_id = ?`, o.UserID, o.GroupID); err != nil {
+	if _, err := tx.Exec(`DELETE FROM memories WHERE `+o.cond(""), o.UserID, o.arg()); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM memory_entities WHERE user_id = ? AND group_id = ?`, o.UserID, o.GroupID); err != nil {
+	if _, err := tx.Exec(`DELETE FROM memory_entities WHERE `+o.cond(""), o.UserID, o.arg()); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -378,17 +363,17 @@ func affected(res sql.Result, err error) error {
 	return nil
 }
 
-const memoryCols = `m.id, m.user_id, m.group_id, m.content, m.source, COALESCE(m.source_thread_id, 0), COALESCE(t.title, ''),
-	m.pinned, m.embedding IS NOT NULL, m.created_at, m.updated_at, COALESCE(m.said_by, 0), COALESCE(sb.username, '')`
-const memoryFrom = ` FROM memories m LEFT JOIN threads t ON t.id = m.source_thread_id LEFT JOIN users sb ON sb.id = m.said_by `
+const memoryCols = `m.id, m.user_id, m.thread_id, COALESCE(ot.title, ''), m.content, m.source, COALESCE(m.source_thread_id, 0), COALESCE(t.title, ''),
+	m.embedding IS NOT NULL, m.created_at, m.updated_at`
+const memoryFrom = ` FROM memories m LEFT JOIN threads ot ON ot.id = m.thread_id LEFT JOIN threads t ON t.id = m.source_thread_id `
 
 func scanMemories(rows *sql.Rows) ([]Memory, error) {
 	defer rows.Close()
 	var out []Memory
 	for rows.Next() {
 		var m Memory
-		if err := rows.Scan(&m.ID, &m.UserID, &m.GroupID, &m.Content, &m.Source, &m.SourceThreadID, &m.SourceTitle,
-			&m.Pinned, &m.Indexed, &m.CreatedAt, &m.UpdatedAt, &m.SaidBy, &m.SaidByName); err != nil {
+		if err := rows.Scan(&m.ID, &m.UserID, &m.ThreadID, &m.ThreadTitle, &m.Content, &m.Source, &m.SourceThreadID, &m.SourceTitle,
+			&m.Indexed, &m.CreatedAt, &m.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -477,7 +462,7 @@ func (s *Store) listMemories(where string, args ...any) ([]Memory, error) {
 
 // MemoryByID returns one of the user's memories with its links.
 func (s *Store) MemoryByID(o MemOwner, id int64) (*Memory, error) {
-	mems, err := s.listMemories(`m.id = ? AND m.user_id = ? AND m.group_id = ?`, id, o.UserID, o.GroupID)
+	mems, err := s.listMemories(`m.id = ? AND `+o.cond("m."), id, o.UserID, o.arg())
 	if err != nil {
 		return nil, err
 	}
@@ -488,12 +473,10 @@ func (s *Store) MemoryByID(o MemOwner, id int64) (*Memory, error) {
 }
 
 // ListMemories returns a page of memories, newest first. filter is "" (all),
-// "pinned", "ai" or "user"; before > 0 continues after that id.
+// "ai" or "user"; before > 0 continues after that id.
 func (s *Store) ListMemories(o MemOwner, filter string, before int64, limit int) ([]Memory, error) {
-	where, args := `m.user_id = ? AND m.group_id = ?`, []any{o.UserID, o.GroupID}
+	where, args := o.cond("m."), []any{o.UserID, o.arg()}
 	switch filter {
-	case "pinned":
-		where += ` AND m.pinned = 1`
 	case MemoryFromAI, MemoryFromUser:
 		where += ` AND m.source = ?`
 		args = append(args, filter)
@@ -505,22 +488,13 @@ func (s *Store) ListMemories(o MemOwner, filter string, before int64, limit int)
 	return s.listMemories(where+` ORDER BY m.id DESC LIMIT ?`, append(args, limit)...)
 }
 
-// PinnedMemories are the memories the AI is always shown.
-func (s *Store) PinnedMemories(o MemOwner, limit int) ([]Memory, error) {
-	rows, err := s.DB.Query(`SELECT `+memoryCols+memoryFrom+`WHERE m.user_id = ? AND m.group_id = ? AND m.pinned = 1 ORDER BY m.id LIMIT ?`, o.UserID, o.GroupID, limit)
-	if err != nil {
-		return nil, err
-	}
-	return scanMemories(rows)
-}
-
 // MemoriesByIDs returns the user's memories with these ids, in the given order.
 func (s *Store) MemoriesByIDs(o MemOwner, ids []int64) ([]Memory, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	in, args := placeholders(ids)
-	mems, err := s.listMemories(`m.user_id = ? AND m.group_id = ? AND m.id IN (`+in+`)`, append([]any{o.UserID, o.GroupID}, args...)...)
+	mems, err := s.listMemories(o.cond("m.")+` AND m.id IN (`+in+`)`, append([]any{o.UserID, o.arg()}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -541,24 +515,24 @@ func (s *Store) MemoriesByIDs(o MemOwner, ids []int64) ([]Memory, error) {
 // (ignoring letter case), or 0. It stops the AI saving the same fact twice.
 func (s *Store) MemoryIDByContent(o MemOwner, content string) int64 {
 	var id int64
-	s.DB.QueryRow(`SELECT id FROM memories WHERE user_id = ? AND group_id = ? AND lower(content) = lower(?) LIMIT 1`,
-		o.UserID, o.GroupID, clip(strings.TrimSpace(content), MemoryMaxLen)).Scan(&id)
+	s.DB.QueryRow(`SELECT id FROM memories WHERE `+o.cond("")+` AND lower(content) = lower(?) LIMIT 1`,
+		o.UserID, o.arg(), clip(strings.TrimSpace(content), MemoryMaxLen)).Scan(&id)
 	return id
 }
 
-// MemoryStats are the numbers shown at the top of the Memory page.
+// MemoryStats are the numbers shown at the top of a chat's memory page.
 type MemoryStats struct {
-	Memories, Pinned, Entities, Relations int
-	Indexed                               int // memories with a vector from the current embedding model
+	Memories, Entities, Relations int
+	Indexed                       int // memories with a vector from the current embedding model
 }
 
 func (s *Store) MemoryStats(o MemOwner, embedKey string) MemoryStats {
 	var st MemoryStats
-	s.DB.QueryRow(`SELECT COUNT(*), COALESCE(SUM(pinned), 0),
+	s.DB.QueryRow(`SELECT COUNT(*),
 		COALESCE(SUM(embedding IS NOT NULL AND embed_key = ? AND ? != ''), 0)
-		FROM memories WHERE user_id = ? AND group_id = ?`, embedKey, embedKey, o.UserID, o.GroupID).Scan(&st.Memories, &st.Pinned, &st.Indexed)
-	s.DB.QueryRow(`SELECT COUNT(*) FROM memory_entities WHERE user_id = ? AND group_id = ?`, o.UserID, o.GroupID).Scan(&st.Entities)
-	s.DB.QueryRow(`SELECT COUNT(*) FROM memory_relations WHERE user_id = ? AND group_id = ?`, o.UserID, o.GroupID).Scan(&st.Relations)
+		FROM memories WHERE `+o.cond(""), embedKey, embedKey, o.UserID, o.arg()).Scan(&st.Memories, &st.Indexed)
+	s.DB.QueryRow(`SELECT COUNT(*) FROM memory_entities WHERE `+o.cond(""), o.UserID, o.arg()).Scan(&st.Entities)
+	s.DB.QueryRow(`SELECT COUNT(*) FROM memory_relations WHERE `+o.cond(""), o.UserID, o.arg()).Scan(&st.Relations)
 	return st
 }
 
@@ -610,8 +584,8 @@ func (s *Store) SearchMemoryText(o MemOwner, q string, limit int) ([]MemoryHit, 
 	}
 	rows, err := s.DB.Query(`SELECT m.id, snippet(memories_fts, 0, '[[', ']]', '…', 28)
 		FROM memories_fts JOIN memories m ON m.id = memories_fts.rowid
-		WHERE memories_fts MATCH ? AND m.user_id = ? AND m.group_id = ?
-		ORDER BY bm25(memories_fts), m.id DESC LIMIT ?`, fq, o.UserID, o.GroupID, limit)
+		WHERE memories_fts MATCH ? AND `+o.cond("m.")+`
+		ORDER BY bm25(memories_fts), m.id DESC LIMIT ?`, fq, o.UserID, o.arg(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -655,7 +629,7 @@ func DecodeVector(b []byte) []float32 {
 // MemoryVectors loads every vector of the user made by the model embedKey.
 func (s *Store) MemoryVectors(o MemOwner, embedKey string) ([]MemoryVector, error) {
 	rows, err := s.DB.Query(`SELECT id, embedding FROM memories
-		WHERE user_id = ? AND group_id = ? AND embed_key = ? AND embedding IS NOT NULL`, o.UserID, o.GroupID, embedKey)
+		WHERE `+o.cond("")+` AND embed_key = ? AND embedding IS NOT NULL`, o.UserID, o.arg(), embedKey)
 	if err != nil {
 		return nil, err
 	}
@@ -675,7 +649,7 @@ func (s *Store) MemoryVectors(o MemOwner, embedKey string) ([]MemoryVector, erro
 // MemoriesToEmbed returns memories after afterID that have no vector from embedKey yet.
 func (s *Store) MemoriesToEmbed(o MemOwner, embedKey string, afterID int64, limit int) ([]Memory, error) {
 	rows, err := s.DB.Query(`SELECT id, content FROM memories
-		WHERE user_id = ? AND group_id = ? AND id > ? AND (embedding IS NULL OR embed_key != ?) ORDER BY id LIMIT ?`, o.UserID, o.GroupID, afterID, embedKey, limit)
+		WHERE `+o.cond("")+` AND id > ? AND (embedding IS NULL OR embed_key != ?) ORDER BY id LIMIT ?`, o.UserID, o.arg(), afterID, embedKey, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -693,14 +667,14 @@ func (s *Store) MemoriesToEmbed(o MemOwner, embedKey string, afterID int64, limi
 
 // SetMemoryEmbedding stores a vector, unless the text changed while it was made.
 func (s *Store) SetMemoryEmbedding(o MemOwner, id int64, content, embedKey string, vec []float32) error {
-	_, err := s.DB.Exec(`UPDATE memories SET embedding = ?, embed_key = ? WHERE id = ? AND user_id = ? AND group_id = ? AND content = ?`,
-		EncodeVector(vec), embedKey, id, o.UserID, o.GroupID, content)
+	_, err := s.DB.Exec(`UPDATE memories SET embedding = ?, embed_key = ? WHERE id = ? AND `+o.cond("")+` AND content = ?`,
+		EncodeVector(vec), embedKey, id, o.UserID, o.arg(), content)
 	return err
 }
 
 // ---- things and connections ----
 
-const entityCols = `e.id, e.name,
+const entityCols = `e.id, e.thread_id, e.name,
 	(SELECT COUNT(*) FROM memory_mentions mm WHERE mm.entity_id = e.id),
 	(SELECT COUNT(*) FROM memory_relations r WHERE r.subject_id = e.id OR r.object_id = e.id)`
 
@@ -709,7 +683,7 @@ func scanEntities(rows *sql.Rows) ([]MemoryEntity, error) {
 	var out []MemoryEntity
 	for rows.Next() {
 		var e MemoryEntity
-		if err := rows.Scan(&e.ID, &e.Name, &e.Memories, &e.Links); err != nil {
+		if err := rows.Scan(&e.ID, &e.ThreadID, &e.Name, &e.Memories, &e.Links); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -721,13 +695,13 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // ListEntities returns the user's things, the most connected first. q filters by name.
 func (s *Store) ListEntities(o MemOwner, q string, limit int) ([]MemoryEntity, error) {
-	where, args := `e.user_id = ? AND e.group_id = ?`, []any{o.UserID, o.GroupID}
+	where, args := o.cond("e."), []any{o.UserID, o.arg()}
 	if q = strings.ToLower(strings.TrimSpace(q)); q != "" {
 		where += ` AND e.name_key LIKE ? ESCAPE '\'`
 		args = append(args, "%"+likeEscaper.Replace(q)+"%")
 	}
 	rows, err := s.DB.Query(`SELECT `+entityCols+` FROM memory_entities e WHERE `+where+`
-		ORDER BY 4 DESC, 3 DESC, e.name LIMIT ?`, append(args, limit)...)
+		ORDER BY 5 DESC, 4 DESC, e.name LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -735,7 +709,7 @@ func (s *Store) ListEntities(o MemOwner, q string, limit int) ([]MemoryEntity, e
 }
 
 func (s *Store) EntityByID(o MemOwner, id int64) (*MemoryEntity, error) {
-	rows, err := s.DB.Query(`SELECT `+entityCols+` FROM memory_entities e WHERE e.id = ? AND e.user_id = ? AND e.group_id = ?`, id, o.UserID, o.GroupID)
+	rows, err := s.DB.Query(`SELECT `+entityCols+` FROM memory_entities e WHERE e.id = ? AND `+o.cond("e."), id, o.UserID, o.arg())
 	if err != nil {
 		return nil, err
 	}
@@ -757,7 +731,7 @@ func (s *Store) EntityByName(o MemOwner, name string) (*MemoryEntity, error) {
 		return nil, ErrNotFound
 	}
 	var id int64
-	err := s.DB.QueryRow(`SELECT id FROM memory_entities WHERE user_id = ? AND group_id = ? AND name_key = ?`, o.UserID, o.GroupID, strings.ToLower(name)).Scan(&id)
+	err := s.DB.QueryRow(`SELECT id FROM memory_entities WHERE `+o.cond("")+` AND name_key = ?`, o.UserID, o.arg(), strings.ToLower(name)).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		list, lerr := s.ListEntities(o, name, 1)
 		if lerr != nil {
@@ -774,27 +748,55 @@ func (s *Store) EntityByName(o MemOwner, name string) (*MemoryEntity, error) {
 	return s.EntityByID(o, id)
 }
 
-// EntityRelations returns a page of a thing's connections and how many it has.
-func (s *Store) EntityRelations(o MemOwner, entityID int64, limit, offset int) ([]MemoryRelation, int, error) {
+// EntitiesNamed returns every thing in o that goes by this name. In one chat
+// that is one thing; across a person's chats (AllChats) it is the thing of
+// that name in each chat that has one. The name is matched like EntityByName.
+func (s *Store) EntitiesNamed(o MemOwner, name string) ([]MemoryEntity, error) {
+	first, err := s.EntityByName(o, name)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.DB.Query(`SELECT `+entityCols+` FROM memory_entities e WHERE `+o.cond("e.")+` AND e.name_key = ? ORDER BY e.id`,
+		o.UserID, o.arg(), strings.ToLower(first.Name))
+	if err != nil {
+		return nil, err
+	}
+	return scanEntities(rows)
+}
+
+// EntityRelations returns a page of the connections of one thing (or of the
+// same thing in several chats: ids) and how many there are.
+func (s *Store) EntityRelations(o MemOwner, ids []int64, limit, offset int) ([]MemoryRelation, int, error) {
+	if len(ids) == 0 {
+		return nil, 0, nil
+	}
+	in, idArgs := placeholders(ids)
+	args := append(append([]any{o.UserID, o.arg()}, idArgs...), idArgs...)
 	var total int
-	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM memory_relations WHERE user_id = ? AND group_id = ? AND (subject_id = ? OR object_id = ?)`,
-		o.UserID, o.GroupID, entityID, entityID).Scan(&total); err != nil {
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM memory_relations WHERE `+o.cond("")+` AND (subject_id IN (`+in+`) OR object_id IN (`+in+`))`,
+		args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rels, err := s.queryRelations(`r.user_id = ? AND r.group_id = ? AND (r.subject_id = ? OR r.object_id = ?) ORDER BY r.id DESC LIMIT ? OFFSET ?`,
-		o.UserID, o.GroupID, entityID, entityID, limit, max(offset, 0))
+	rels, err := s.queryRelations(o.cond("r.")+` AND (r.subject_id IN (`+in+`) OR r.object_id IN (`+in+`)) ORDER BY r.id DESC LIMIT ? OFFSET ?`,
+		append(args, limit, max(offset, 0))...)
 	return rels, total, err
 }
 
-// EntityMemories returns the newest memories about a thing and how many there are.
-func (s *Store) EntityMemories(o MemOwner, entityID int64, limit int) ([]Memory, int, error) {
+// EntityMemories returns the newest memories about a thing (ids as in
+// EntityRelations) and how many there are.
+func (s *Store) EntityMemories(o MemOwner, ids []int64, limit int) ([]Memory, int, error) {
+	if len(ids) == 0 {
+		return nil, 0, nil
+	}
+	in, idArgs := placeholders(ids)
+	args := append([]any{o.UserID, o.arg()}, idArgs...)
 	var total int
-	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM memory_mentions mm JOIN memories m ON m.id = mm.memory_id
-		WHERE mm.entity_id = ? AND m.user_id = ? AND m.group_id = ?`, entityID, o.UserID, o.GroupID).Scan(&total); err != nil {
+	if err := s.DB.QueryRow(`SELECT COUNT(DISTINCT m.id) FROM memory_mentions mm JOIN memories m ON m.id = mm.memory_id
+		WHERE `+o.cond("m.")+` AND mm.entity_id IN (`+in+`)`, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	mems, err := s.listMemories(`m.user_id = ? AND m.group_id = ? AND m.id IN (SELECT memory_id FROM memory_mentions WHERE entity_id = ?)
-		ORDER BY m.id DESC LIMIT ?`, o.UserID, o.GroupID, entityID, limit)
+	mems, err := s.listMemories(o.cond("m.")+` AND m.id IN (SELECT memory_id FROM memory_mentions WHERE entity_id IN (`+in+`))
+		ORDER BY m.id DESC LIMIT ?`, append(args, limit)...)
 	return mems, total, err
 }
 
@@ -813,11 +815,11 @@ func (s *Store) RenameEntity(o MemOwner, id int64, name string) (int64, error) {
 	}
 	defer tx.Rollback()
 	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM memory_entities WHERE id = ? AND user_id = ? AND group_id = ?`, id, o.UserID, o.GroupID).Scan(&n); err != nil || n == 0 {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM memory_entities WHERE id = ? AND `+o.cond(""), id, o.UserID, o.arg()).Scan(&n); err != nil || n == 0 {
 		return 0, ErrNotFound
 	}
 	var other int64
-	err = tx.QueryRow(`SELECT id FROM memory_entities WHERE user_id = ? AND group_id = ? AND name_key = ? AND id != ?`, o.UserID, o.GroupID, key, id).Scan(&other)
+	err = tx.QueryRow(`SELECT id FROM memory_entities WHERE `+o.cond("")+` AND name_key = ? AND id != ?`, o.UserID, o.arg(), key, id).Scan(&other)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
@@ -895,8 +897,8 @@ func (s *Store) MemoryGraphAround(o MemOwner, focus int64, limit int) (*MemoryGr
 			ids[i] = n.ID
 		}
 		in, args := placeholders(ids)
-		all := append(append([]any{o.UserID, o.GroupID}, args...), args...)
-		g.Edges, err = s.queryRelations(`r.user_id = ? AND r.group_id = ? AND r.subject_id IN (`+in+`) AND r.object_id IN (`+in+`)
+		all := append(append([]any{o.UserID, o.arg()}, args...), args...)
+		g.Edges, err = s.queryRelations(o.cond("r.")+` AND r.subject_id IN (`+in+`) AND r.object_id IN (`+in+`)
 			GROUP BY r.subject_id, r.predicate, r.object_id ORDER BY r.id DESC LIMIT 400`, all...)
 		return g, err
 	}
@@ -904,8 +906,8 @@ func (s *Store) MemoryGraphAround(o MemOwner, focus int64, limit int) (*MemoryGr
 	if err != nil {
 		return nil, err
 	}
-	edges, err := s.queryRelations(`r.user_id = ? AND r.group_id = ? AND (r.subject_id = ? OR r.object_id = ?)
-		GROUP BY r.subject_id, r.predicate, r.object_id ORDER BY r.id DESC LIMIT ?`, o.UserID, o.GroupID, focus, focus, limit+1)
+	edges, err := s.queryRelations(o.cond("r.")+` AND (r.subject_id = ? OR r.object_id = ?)
+		GROUP BY r.subject_id, r.predicate, r.object_id ORDER BY r.id DESC LIMIT ?`, o.UserID, o.arg(), focus, focus, limit+1)
 	if err != nil {
 		return nil, err
 	}
@@ -926,8 +928,8 @@ func (s *Store) MemoryGraphAround(o MemOwner, focus int64, limit int) (*MemoryGr
 	}
 	if len(ids) > 0 {
 		in, args := placeholders(ids)
-		rows, err := s.DB.Query(`SELECT `+entityCols+` FROM memory_entities e WHERE e.user_id = ? AND e.group_id = ? AND e.id IN (`+in+`)`,
-			append([]any{o.UserID, o.GroupID}, args...)...)
+		rows, err := s.DB.Query(`SELECT `+entityCols+` FROM memory_entities e WHERE `+o.cond("e.")+` AND e.id IN (`+in+`)`,
+			append([]any{o.UserID, o.arg()}, args...)...)
 		if err != nil {
 			return nil, err
 		}
@@ -938,10 +940,4 @@ func (s *Store) MemoryGraphAround(o MemOwner, focus int64, limit int) (*MemoryGr
 		g.Nodes = append(g.Nodes, more...)
 	}
 	return g, nil
-}
-
-// SetAgentUseMemory lets an agent read (never write) its owner's memory.
-func (s *Store) SetAgentUseMemory(agentID int64, on bool) error {
-	_, err := s.DB.Exec(`UPDATE agents SET use_memory = ? WHERE id = ?`, b2i(on), agentID)
-	return err
 }

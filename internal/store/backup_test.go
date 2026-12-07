@@ -20,10 +20,10 @@ func testStore(t *testing.T) (*Store, string) {
 	return st, dir
 }
 
-// A backup can be opened again and holds the accounts, the key and the files.
+// A backup can be opened again and holds the account, the key and the files.
 func TestBackupCanBeRestored(t *testing.T) {
 	st, dataDir := testStore(t)
-	if _, err := st.CreateUser("alice", "hash", "admin"); err != nil {
+	if _, err := st.CreateOwner("alice", "hash"); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(dataDir, "secret.key"), []byte("k\n"), 0o600)
@@ -46,7 +46,7 @@ func TestBackupCanBeRestored(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer restored.Close()
-	if u, _, err := restored.UserAuth("alice"); err != nil || u.Role != "admin" {
+	if u, _, err := restored.UserAuth("alice"); err != nil || u.Username != "alice" {
 		t.Fatalf("alice in the restored copy: %+v, %v", u, err)
 	}
 }
@@ -98,12 +98,8 @@ func TestPruneBackups(t *testing.T) {
 
 func TestSetUsername(t *testing.T) {
 	st, _ := testStore(t)
-	alice, _ := st.CreateUser("alice", "h", "admin")
-	st.CreateUser("bob", "h", "user")
+	alice, _ := st.CreateOwner("alice", "h")
 
-	if err := st.SetUsername(alice, "BOB"); err != ErrUsernameTaken {
-		t.Fatalf("taking bob's name in capitals: %v", err)
-	}
 	for _, bad := range []string{"", "ab", "has space", "semi;colon", "ålice"} {
 		if err := st.SetUsername(alice, bad); err != ErrBadUsername {
 			t.Fatalf("%q: %v", bad, err)

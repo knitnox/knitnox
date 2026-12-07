@@ -10,14 +10,14 @@ import (
 	"knitnox/internal/store"
 )
 
-// The Tools menu: the owner switches things off for one chat; nobody else
-// can; what is not set up cannot be switched; the cost note shows only once
-// the chat has messages.
+// The Tools menu: the owner switches things off for one chat; nobody without
+// a session can; what is not set up cannot be switched; the cost note shows
+// only once the chat has messages.
 func TestToolsMenu(t *testing.T) {
 	a := newApp(t)
-	alice := a.register("alice")
-	bob := a.register("bob")
-	a.st.SaveMemorySettings(alice.id, store.MemorySettings{Enabled: true})
+	alice := a.owner()
+	bob := a.visitor()
+	bob.csrf = alice.csrf
 	if err := a.st.CreateMCPServer(alice.id, "Mail", "http://127.0.0.1:1/mcp", "", store.ApprovalAsk); err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestToolsMenu(t *testing.T) {
 	}
 
 	page := alice.get(path)
-	for _, want := range []string{`id="tools-body"`, "Memory", "Mail", "asks you before each tool", "Off for your account. Turn it on under Plan Book"} {
+	for _, want := range []string{`id="tools-body"`, "Memory", "Memory of your other chats", "Note and tasks", "Alarm", "Mail", "asks you before each tool", "Off for your account. Turn it on under Feed"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the chat page lacks %q", want)
 		}
@@ -61,9 +61,16 @@ func TestToolsMenu(t *testing.T) {
 	if off := a.st.ThreadToolsOff(tid); off[store.ToolMemory] || !off[mail] {
 		t.Fatalf("after switching memory back on: %v", off)
 	}
+	// What every chat has can each be switched off: the look into other chats, note and tasks, the alarm.
+	for _, key := range []string{store.ToolChats, store.ToolTasks, store.ToolAlarm} {
+		if code, _ := set(alice, key, "0"); code != 200 || !a.st.ThreadToolsOff(tid)[key] {
+			t.Errorf("switching %q off: %d", key, code)
+		}
+		set(alice, key, "1")
+	}
 
-	// Not set up, made up, or someone else's server: refused, nothing stored.
-	for _, key := range []string{store.ToolPlan, "everything", "mcp:99999", ""} {
+	// Not set up, made up, or a server that does not exist: refused, nothing stored.
+	for _, key := range []string{store.ToolFeed, "plan", "agents", "everything", "mcp:99999", ""} {
 		if code, _ := set(alice, key, "0"); code != http.StatusBadRequest {
 			t.Errorf("key %q: %d, want 400", key, code)
 		}
@@ -72,39 +79,35 @@ func TestToolsMenu(t *testing.T) {
 		t.Fatalf("refused requests stored something: %v", off)
 	}
 
-	// Someone outside the chat.
-	if code, _ := set(bob, mail, "1"); code != http.StatusNotFound {
-		t.Fatalf("outside the chat: %d", code)
+	// Someone who is not signed in.
+	if code, _ := set(bob, mail, "1"); code != http.StatusUnauthorized {
+		t.Fatalf("without a session: %d", code)
 	}
-
-	// A group: only its admin switches, and only what belongs to the group.
-	gid, _ := a.st.CreateGroup(alice.id, 0, "Team")
-	inv, _ := a.st.CreateInvite(gid, alice.id, "member", 24*3600*1e9, 5)
-	a.st.AcceptInvite(inv, bob.id)
-	gpath := fmt.Sprintf("/t/%d", gid)
-	gset := func(c *client, key, on string) int {
-		code, _, _ := c.hxPost(gpath+"/tools", url.Values{"key": {key}, "on": {on}})
-		return code
+	if off := a.st.ThreadToolsOff(tid); !off[mail] {
+		t.Fatalf("a refused request switched the server on: %v", off)
 	}
-	if code := gset(bob, store.ToolMemory, "0"); code != http.StatusForbidden {
-		t.Fatalf("a member who is not the admin: %d", code)
+	// A tool server that belongs to this chat alone is a row of this chat, and of no other.
+	th, _ := a.st.ThreadByID(tid)
+	if err := a.st.CreateThreadMCPServer(th, "Books", "http://127.0.0.1:1/mcp", "", store.ApprovalAsk); err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(bob.get(gpath), `id="tools-body"`) {
-		t.Error("a member sees the Tools menu")
-	}
-	// The admin's own Plan Book and tool server are no rows of a group.
-	for _, key := range []string{store.ToolPlan, store.ToolFeed, mail} {
-		if code := gset(alice, key, "0"); code != http.StatusBadRequest {
-			t.Errorf("%s in a group: %d, want 400", key, code)
+	all, _ := a.st.ThreadMCPServers(th)
+	var books string
+	for _, sv := range all {
+		if sv.Name == "Books" {
+			books = store.ToolServerKey(sv.ID)
 		}
 	}
-	gpage := alice.get(gpath)
-	if !strings.Contains(gpage, "Group memory") || !strings.Contains(gpage, "personal tools are used here") || strings.Contains(gpage, ">Mail<") {
-		t.Error("the group's Tools menu should list the group's memory, say that personal tools stay out, and not list the admin's own server")
+	if code, _ := set(alice, books, "0"); code != 200 || !a.st.ThreadToolsOff(tid)[books] {
+		t.Fatalf("the chat's own server off: %d", code)
 	}
-	// The group's own memory can be switched off for the group.
-	if code := gset(alice, store.ToolMemory, "0"); code != 200 || !a.st.ThreadToolsOff(gid)[store.ToolMemory] {
-		t.Fatalf("the group's memory off: %d %v", code, a.st.ThreadToolsOff(gid))
+	set(alice, books, "1")
+	other, _ := a.st.CreateThread(alice.id, 0)
+	if code, _, _ := alice.hxPost(fmt.Sprintf("/t/%d/tools", other), url.Values{"key": {books}, "on": {"0"}}); code != http.StatusBadRequest {
+		t.Fatalf("another chat switching this chat's server: %d, want 400", code)
+	}
+	if page := alice.get(fmt.Sprintf("/t/%d", other)); strings.Contains(page, ">Books<") {
+		t.Error("another chat lists this chat's own server")
 	}
 
 	// With messages in the chat, the menu warns about the cost; after a change it says so.
@@ -121,17 +124,15 @@ func TestToolsMenu(t *testing.T) {
 // On the home screen the choice is made before the chat exists and applies to its first message.
 func TestToolsChosenBeforeTheFirstMessage(t *testing.T) {
 	a := newApp(t)
-	alice := a.register("alice")
-	a.st.SaveMemorySettings(alice.id, store.MemorySettings{Enabled: true})
-	a.st.SetPlanEnabled(alice.id, true)
-	pid, _ := a.st.CreateProvider(nil, "shared", "http://127.0.0.1:1/v1", "k") // the home screen shows the message box only when a model exists
+	alice := a.owner()
+	pid, _ := a.st.CreateProvider("shared", "http://127.0.0.1:1/v1", "k") // the home screen shows the message box only when a model exists
 	a.st.CreateModel(pid, "chat-model", 100000, 0, 0, false)
 	a.st.CreateMCPServer(alice.id, "Mail", "http://127.0.0.1:1/mcp", "", store.ApprovalAuto)
 	servers, _ := a.st.ListMCPServers(alice.id)
 	mail := store.ToolServerKey(servers[0].ID)
 
 	home := alice.get("/")
-	for _, want := range []string{`name="tools_menu"`, `value="memory" checked`, `value="plan" checked`, `value="` + mail + `" checked`} {
+	for _, want := range []string{`name="tools_menu"`, `value="memory" checked`, `value="chats" checked`, `value="tasks" checked`, `value="alarm" checked`, `value="` + mail + `" checked`} {
 		if !strings.Contains(home, want) {
 			t.Errorf("the home screen lacks %q", want)
 		}
@@ -145,12 +146,12 @@ func TestToolsChosenBeforeTheFirstMessage(t *testing.T) {
 		return id
 	}
 
-	// Plan Book left ticked, memory and mail unticked.
-	if code, _, _ := alice.post("/t", url.Values{"tools_menu": {"1"}, "tool_on": {store.ToolPlan}}); code != http.StatusSeeOther {
+	// Note and tasks and the alarm left ticked; memory, the other chats and mail unticked.
+	if code, _, _ := alice.post("/t", url.Values{"tools_menu": {"1"}, "tool_on": {store.ToolTasks, store.ToolAlarm}}); code != http.StatusSeeOther {
 		t.Fatalf("new chat: %d", code)
 	}
 	off := a.st.ThreadToolsOff(newest())
-	if !off[store.ToolMemory] || !off[mail] || off[store.ToolPlan] || len(off) != 2 {
+	if !off[store.ToolMemory] || !off[store.ToolChats] || !off[mail] || off[store.ToolTasks] || off[store.ToolAlarm] || len(off) != 3 {
 		t.Fatalf("stored for the new chat: %v", off)
 	}
 	// A form without the menu (an older page still open): everything stays on.

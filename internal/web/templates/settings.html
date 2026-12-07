@@ -11,7 +11,6 @@
           <a class="chip" href="#account">{{template "i-gauge"}}Account</a>
           <a class="chip" href="#appearance">{{template "i-eye"}}Appearance</a>
           <a class="chip" href="#instructions">{{template "i-sparkles"}}Instructions</a>
-          <a class="chip" href="#keys">{{template "i-key"}}API keys</a>
           <a class="chip" href="#tools">{{template "i-plug"}}Tools</a>
           <a class="chip" href="#notifications">{{template "i-bell"}}Notifications</a>
           <a class="chip" href="#username">{{template "i-user-plus"}}Username</a>
@@ -22,13 +21,13 @@
         <section class="section" id="account">
           <div class="section-head">
             <div class="section-icon">{{template "i-gauge"}}</div>
-            <div><h2>Account</h2><p>Your profile and how much of your allowance you've used.</p></div>
+            <div><h2>Account</h2><p>Your name, how many tokens were used, and your time zone.</p></div>
           </div>
           <div class="card account">
             <span class="avatar lg">{{initial .Me.Username}}</span>
             <div class="grow">
               <div class="account-name">{{.Me.Username}}</div>
-              <div class="muted">{{if .Me.IsAdmin}}Administrator{{else}}Member{{end}}</div>
+              <div class="muted">This Knitnox is yours alone</div>
             </div>
             <div class="usage">
               {{if gt .Quota.TokenLimit 0}}
@@ -37,7 +36,7 @@
               {{else}}
               <div class="usage-row"><span>{{fmtInt .Used}} tokens</span><span class="muted">this month · no limit</span></div>
               {{end}}
-              <small class="muted">Only shared models count. Your own keys are never limited.</small>
+              <small class="muted">{{if gt .Quota.TokenLimit 0}}When the budget is used up, the AI stops answering until the next {{if eq .Quota.Period "daily"}}day{{else}}month{{end}}. {{end}}Set or change the budget under <a href="/admin/usage">Server → Usage</a>.</small>
             </div>
           </div>
           <form class="card form-grid tz-card" id="timezone" hx-post="/settings/timezone">
@@ -80,22 +79,13 @@
         <section class="section" id="instructions">
           <div class="section-head">
             <div class="section-icon">{{template "i-sparkles"}}</div>
-            <div><h2>Custom instructions</h2><p>Tell the AI how to behave in all of your own chats. Group chats use only their own chat instructions.</p></div>
+            <div><h2>Custom instructions</h2><p>Tell the AI how to behave in every chat. A chat can add instructions of its own in its panel.</p></div>
           </div>
           <form class="card stack sm" hx-post="/settings/instructions">
             <textarea name="instructions" rows="4" maxlength="4000" aria-label="Custom instructions"
               placeholder="For example: “Always answer in Bengali.” · “I am a Go developer; prefer short code examples.” · “Be brief.”">{{.Me.Instructions}}</textarea>
             <div class="row end"><button type="submit" class="btn primary">Save instructions</button></div>
           </form>
-        </section>
-
-        <section class="section" id="keys">
-          <div class="section-head">
-            <div class="section-icon">{{template "i-key"}}</div>
-            <div><h2>Your API keys</h2><p>Bring your own OpenAI-compatible provider. Keys are encrypted and never shown again.</p></div>
-          </div>
-          {{template "provider_form" .}}
-          {{template "providers" .}}
         </section>
 
         <section class="section" id="tools">
@@ -161,7 +151,7 @@
         <section class="section" id="username">
           <div class="section-head">
             <div class="section-icon">{{template "i-user-plus"}}</div>
-            <div><h2>Username</h2><p>The name you sign in with and that others see in groups. Your chats and settings stay as they are.</p></div>
+            <div><h2>Username</h2><p>The name you sign in with. Your chats and settings stay as they are.</p></div>
           </div>
           <form class="card form-grid" hx-post="/settings/username">
             <label>New username <input name="username" value="{{.Me.Username}}" required minlength="3" maxlength="32" pattern="[a-zA-Z0-9_.\-]{3,32}" autocomplete="username" autocapitalize="none" spellcheck="false" title="3 to 32 characters: letters, digits, _ . -"></label>
@@ -179,7 +169,7 @@
             <label>Current password <input name="current" type="password" required autocomplete="current-password"></label>
             <label>New password <input name="new" type="password" required minlength="8" autocomplete="new-password"></label>
             <label>New password again <input name="new2" type="password" required minlength="8" autocomplete="new-password" data-same-as="new"></label>
-            <p class="span-2 muted small">Changing your password signs you out on your other devices. Forgot it? An administrator can set a new one for you.</p>
+            <p class="span-2 muted small">Changing your password signs you out on your other devices. Forgot it? Run <span class="mono">knitnox reset-password NEW-PASSWORD</span> on the computer where Knitnox runs.</p>
             <div class="span-2 row wrap">
               <button type="submit" class="btn primary">Update password</button>
               <span class="grow"></span>
@@ -251,6 +241,6 @@
     <button type="button" class="switch-btn" role="switch" aria-checked="{{.ShowTools}}" aria-label="Show tool details"
             hx-post="/settings/display" hx-vals='{"key":"tools","on":"{{if .ShowTools}}0{{else}}1{{end}}"}' hx-target="#display-prefs" hx-swap="outerHTML"><span class="switch{{if .ShowTools}} is-on{{end}}" aria-hidden="true"></span><span>{{if .ShowTools}}On{{else}}Off{{end}}</span></button>
   </div>
-  <p class="hint">These two follow your account to every device and change only what you see. A tool that waits for your permission, a tool that failed and a picture the AI made are always shown. An agent's page always shows everything it did.</p>
+  <p class="hint">These two follow your account to every device and change only what you see. A tool that waits for your permission, a tool that failed and a picture the AI made are always shown.</p>
 </div>
 {{end}}

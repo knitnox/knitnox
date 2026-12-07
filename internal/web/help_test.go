@@ -12,7 +12,7 @@ import (
 
 func TestHelpGuides(t *testing.T) {
 	a := newApp(t)
-	alice := a.register("alice")
+	alice := a.owner()
 
 	if got := alice.getStatus("/help"); got != http.StatusSeeOther {
 		t.Fatalf("/help = %d, want a redirect to the user guide", got)
@@ -40,80 +40,86 @@ func TestHelpGuides(t *testing.T) {
 	}
 }
 
+// The Issues page is the owner's own list of things to fix or try.
 func TestIssues(t *testing.T) {
 	a := newApp(t)
-	admin := a.register("alice") // first account is the admin
-	bob := a.register("bob")
-	carol := a.register("carol")
+	alice := a.owner()
+	visitor := a.visitor()
+	visitor.csrf = alice.csrf
 
-	code, body, _ := bob.post("/issues", url.Values{"kind": {"idea"}, "title": {"Dark  mode   toggle"}, "body": {"A switch in <b>Settings</b>."}})
+	code, body, _ := alice.post("/issues", url.Values{"kind": {"idea"}, "title": {"Dark  mode   toggle"}, "body": {"A switch in <b>Settings</b>."}})
 	if code != http.StatusSeeOther {
 		t.Fatalf("create issue = %d %s", code, body)
 	}
-	if code, _, _ := bob.post("/issues", url.Values{"title": {"   "}}); code != http.StatusBadRequest {
+	if code, _, _ := alice.post("/issues", url.Values{"title": {"   "}}); code != http.StatusBadRequest {
 		t.Fatalf("empty title = %d", code)
 	}
 	list, _ := a.st.ListIssues(store.IssueOpen, 0)
-	if len(list) != 1 || list[0].Title != "Dark mode toggle" || list[0].Kind != "idea" || list[0].AuthorName != "bob" {
+	if len(list) != 1 || list[0].Title != "Dark mode toggle" || list[0].Kind != "idea" {
 		t.Fatalf("issues = %+v", list)
 	}
 	path := fmt.Sprintf("/issues/%d", list[0].ID)
 
-	// Everyone can read it; the text is escaped.
-	page := carol.get("/issues")
+	// It is listed with its actions; the text is escaped.
+	page := alice.get("/issues")
 	if !strings.Contains(page, "Dark mode toggle") || strings.Contains(page, "A switch in <b>Settings</b>") ||
 		!strings.Contains(page, "A switch in &lt;b&gt;Settings&lt;/b&gt;") {
-		t.Fatal("issue is not listed safely for other users")
+		t.Fatal("the issue is not listed safely")
 	}
-	if strings.Contains(page, `action="`+path+`"`) {
-		t.Fatal("a stranger is offered actions on someone else's issue")
+	if !strings.Contains(page, `action="`+path+`"`) || !strings.Contains(page, "Mark as done") {
+		t.Fatal("the issue has no actions")
 	}
 
-	// Only the author or an admin can change it; only an admin can reply.
+	// Nobody without a session reads or changes the list.
+	if s := visitor.getStatus("/issues"); s == 200 {
+		t.Fatal("a visitor can read the issues")
+	}
 	for _, action := range []string{"done", "delete", "reply"} {
-		if code, _, _ := carol.post(path, url.Values{"action": {action}, "reply": {"x"}}); code != http.StatusForbidden {
-			t.Fatalf("stranger %s = %d", action, code)
+		if code, _, _ := visitor.post(path, url.Values{"action": {action}, "reply": {"x"}}); code != http.StatusUnauthorized {
+			t.Fatalf("visitor %s = %d", action, code)
 		}
 	}
-	if code, _, _ := bob.post(path, url.Values{"action": {"reply"}, "reply": {"x"}}); code != http.StatusForbidden {
-		t.Fatalf("author replying as admin = %d", code)
-	}
-	if code, _, _ := admin.post(path, url.Values{"action": {"reply"}, "reply": {"Added in the next build."}, "close": {"1"}}); code != http.StatusSeeOther {
-		t.Fatalf("admin reply = %d", code)
-	}
-	got, _ := a.st.IssueByID(list[0].ID)
-	if got.Status != store.IssueDone || got.Reply != "Added in the next build." || got.ReplyBy != "alice" {
-		t.Fatalf("after reply = %+v", got)
-	}
-	if page := carol.get("/issues?show=done"); !strings.Contains(page, "Added in the next build.") {
-		t.Fatal("reply is not shown")
-	}
-	if strings.Contains(carol.get("/issues"), "Dark mode toggle") {
-		t.Fatal("a done issue is still listed as open")
-	}
-	if !strings.Contains(bob.get("/issues?show=mine"), "Dark mode toggle") || strings.Contains(carol.get("/issues?show=mine"), "Dark mode toggle") {
-		t.Fatal("the Mine filter is wrong")
+	if code, _, _ := alice.post(path, url.Values{"action": {"fly"}}); code != http.StatusBadRequest {
+		t.Fatalf("an unknown action = %d", code)
 	}
 
-	// The author reopens and deletes their own issue.
-	bob.post(path, url.Values{"action": {"reopen"}})
+	// A note, saved together with "done".
+	if code, _, _ := alice.post(path, url.Values{"action": {"reply"}, "reply": {"Added in the next build."}, "close": {"1"}}); code != http.StatusSeeOther {
+		t.Fatalf("note = %d", code)
+	}
+	got, _ := a.st.IssueByID(list[0].ID)
+	if got.Status != store.IssueDone || got.Reply != "Added in the next build." {
+		t.Fatalf("after the note = %+v", got)
+	}
+	if page := alice.get("/issues?show=done"); !strings.Contains(page, "Added in the next build.") || !strings.Contains(page, "Reopen") {
+		t.Fatal("the note is not shown with the finished issue")
+	}
+	if strings.Contains(alice.get("/issues"), "Dark mode toggle") {
+		t.Fatal("a done issue is still listed as open")
+	}
+
+	// Reopen, then delete.
+	alice.post(path, url.Values{"action": {"reopen"}})
 	if got, _ := a.st.IssueByID(list[0].ID); got.Status != store.IssueOpen {
 		t.Fatal("reopen did not work")
 	}
-	if code, _, _ := bob.post(path, url.Values{"action": {"delete"}}); code != http.StatusSeeOther {
-		t.Fatalf("author delete = %d", code)
+	if code, _, _ := alice.post(path, url.Values{"action": {"delete"}}); code != http.StatusSeeOther {
+		t.Fatalf("delete = %d", code)
 	}
 	if _, err := a.st.IssueByID(list[0].ID); err == nil {
 		t.Fatal("issue was not deleted")
 	}
+	if code, _, _ := alice.post(path, url.Values{"action": {"done"}}); code != http.StatusNotFound {
+		t.Fatalf("an issue that is gone = %d", code)
+	}
 
-	// One account cannot flood the list.
+	// The open list has a limit.
 	for i := 0; i < store.MaxOpenIssuesPerUser; i++ {
-		if _, err := a.st.CreateIssue(carol.id, "carol", "bug", fmt.Sprintf("issue %d", i), ""); err != nil {
+		if _, err := a.st.CreateIssue(alice.id, "alice", "bug", fmt.Sprintf("issue %d", i), ""); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if code, _, _ := carol.post("/issues", url.Values{"title": {"one too many"}}); code != http.StatusTooManyRequests {
+	if code, _, _ := alice.post("/issues", url.Values{"title": {"one too many"}}); code != http.StatusTooManyRequests {
 		t.Fatalf("over the limit = %d", code)
 	}
 }

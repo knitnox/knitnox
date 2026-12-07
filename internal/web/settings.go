@@ -16,44 +16,46 @@ import (
 	"knitnox/internal/store"
 )
 
-// Providers are managed by the same handlers for two scopes:
-//   - admin:  global providers (owner NULL), under /admin
-//   - user:   personal providers, under /settings
-type scope struct {
-	owner *int64
-	base  string // URL prefix for forms
-	page  string // template set that contains the "providers" partial
-}
-
-func userScope(r *http.Request) scope {
-	id := currentUser(r).ID
-	return scope{owner: &id, base: "/settings", page: "settings"}
-}
-
-func adminScope() scope { return scope{owner: nil, base: "/admin", page: "admin"} }
+// Providers and their models (Server → Providers)
+//
+// There is one list of providers; every chat chooses from their models.
 
 func validURL(u string) bool {
 	p, err := url.Parse(strings.TrimSpace(u))
 	return err == nil && (p.Scheme == "http" || p.Scheme == "https") && p.Host != ""
 }
 
-func (s *Server) renderProviders(w http.ResponseWriter, r *http.Request, sc scope) {
-	list, err := s.st.ListProviders(sc.owner)
+func (s *Server) adminProviders(w http.ResponseWriter, r *http.Request) {
+	list, err := s.st.ListProviders()
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	s.renderPartial(w, r, sc.page, "providers", map[string]any{"Providers": list, "Base": sc.base})
+	s.render(w, r, "admin", map[string]any{"Tab": "providers", "Providers": list, "Base": "/admin"})
 }
 
-func (s *Server) providerCreate(w http.ResponseWriter, r *http.Request, sc scope) {
+// afterProviderChange answers a change with the list drawn again.
+func (s *Server) afterProviderChange(w http.ResponseWriter, r *http.Request) {
+	if !isHX(r) {
+		back(w, r, "/admin")
+		return
+	}
+	list, err := s.st.ListProviders()
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.renderPartial(w, r, "admin", "providers", map[string]any{"Providers": list, "Base": "/admin"})
+}
+
+func (s *Server) adminProviderCreate(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.FormValue("name"))
 	base := strings.TrimSpace(r.FormValue("base_url"))
 	if name == "" || !validURL(base) {
 		s.flash(w, r, "Name and a valid http(s) base URL are required.")
 		return
 	}
-	id, err := s.st.CreateProvider(sc.owner, name, base, strings.TrimSpace(r.FormValue("api_key")))
+	id, err := s.st.CreateProvider(name, base, strings.TrimSpace(r.FormValue("api_key")))
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -64,28 +66,28 @@ func (s *Server) providerCreate(w http.ResponseWriter, r *http.Request, sc scope
 			s.st.CreateModel(id, m, 0, 0, 0, GuessVision(m))
 		}
 	}
-	if sc.owner == nil {
-		s.audit(r, "provider.create", name, base)
-	}
-	s.afterProviderChange(w, r, sc)
+	s.afterProviderChange(w, r)
 }
 
-func (s *Server) afterProviderChange(w http.ResponseWriter, r *http.Request, sc scope) {
-	if isHX(r) {
-		s.renderProviders(w, r, sc)
-		return
-	}
-	back(w, r, sc.base)
+func (s *Server) adminProviderDelete(w http.ResponseWriter, r *http.Request) {
+	s.providerAction(w, r, s.st.DeleteProvider)
+}
+func (s *Server) adminProviderToggle(w http.ResponseWriter, r *http.Request) {
+	s.providerAction(w, r, s.st.ToggleProvider)
+}
+func (s *Server) adminModelDelete(w http.ResponseWriter, r *http.Request) {
+	s.modelAction(w, r, s.st.DeleteModel)
+}
+func (s *Server) adminModelToggle(w http.ResponseWriter, r *http.Request) {
+	s.modelAction(w, r, s.st.ToggleModel)
+}
+func (s *Server) adminModelVision(w http.ResponseWriter, r *http.Request) {
+	s.modelAction(w, r, s.st.ToggleModelVision)
 }
 
-func (s *Server) modelInScope(sc scope, modelID int64) bool {
-	m, err := s.st.ModelByID(modelID)
-	return err == nil && s.st.ProviderOwnedBy(sc.owner, m.ProviderID)
-}
-
-func (s *Server) modelCreate(w http.ResponseWriter, r *http.Request, sc scope) {
+func (s *Server) adminModelCreate(w http.ResponseWriter, r *http.Request) {
 	pid := pathID(r, "pid")
-	if !s.st.ProviderOwnedBy(sc.owner, pid) {
+	if _, err := s.st.ProviderByID(pid); err != nil {
 		s.errorPage(w, r, http.StatusNotFound, "Provider not found.")
 		return
 	}
@@ -109,15 +111,12 @@ func (s *Server) modelCreate(w http.ResponseWriter, r *http.Request, sc scope) {
 			return
 		}
 	}
-	if sc.owner == nil {
-		s.audit(r, "model.create", name, "")
-	}
-	s.afterProviderChange(w, r, sc)
+	s.afterProviderChange(w, r)
 }
 
-func (s *Server) modelAction(w http.ResponseWriter, r *http.Request, sc scope, action string, fn func(int64) error) {
+func (s *Server) modelAction(w http.ResponseWriter, r *http.Request, fn func(int64) error) {
 	mid := pathID(r, "mid")
-	if !s.modelInScope(sc, mid) {
+	if _, err := s.st.ModelByID(mid); err != nil {
 		s.errorPage(w, r, http.StatusNotFound, "Model not found.")
 		return
 	}
@@ -125,22 +124,15 @@ func (s *Server) modelAction(w http.ResponseWriter, r *http.Request, sc scope, a
 		s.serverError(w, r, err)
 		return
 	}
-	if sc.owner == nil {
-		s.audit(r, action, fmt.Sprintf("model #%d", mid), "")
-	}
-	s.afterProviderChange(w, r, sc)
+	s.afterProviderChange(w, r)
 }
 
-func (s *Server) providerAction(w http.ResponseWriter, r *http.Request, sc scope, action string, fn func(*int64, int64) error) {
-	pid := pathID(r, "pid")
-	if err := fn(sc.owner, pid); err != nil {
+func (s *Server) providerAction(w http.ResponseWriter, r *http.Request, fn func(int64) error) {
+	if err := fn(pathID(r, "pid")); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	if sc.owner == nil {
-		s.audit(r, action, fmt.Sprintf("provider #%d", pid), "")
-	}
-	s.afterProviderChange(w, r, sc)
+	s.afterProviderChange(w, r)
 }
 
 // ---- model discovery (GET {base_url}/models) ----
@@ -166,20 +158,16 @@ type discoveredModel struct {
 	Known  bool // already configured
 }
 
-// providerDiscover fetches the provider's model list and renders a picker.
-func (s *Server) providerDiscover(w http.ResponseWriter, r *http.Request, sc scope) {
+// adminProviderDiscover fetches the provider's model list and renders a picker.
+func (s *Server) adminProviderDiscover(w http.ResponseWriter, r *http.Request) {
 	pid := pathID(r, "pid")
-	if !s.st.ProviderOwnedBy(sc.owner, pid) {
-		s.errorPage(w, r, http.StatusNotFound, "Provider not found.")
-		return
-	}
 	p, err := s.st.ProviderByID(pid)
 	if err != nil {
 		s.errorPage(w, r, http.StatusNotFound, "Provider not found.")
 		return
 	}
 	fail := func(msg string) {
-		s.renderPartial(w, r, sc.page, "discover", map[string]any{"Provider": p, "Base": sc.base, "Error": msg})
+		s.renderPartial(w, r, "admin", "discover", map[string]any{"Provider": p, "Base": "/admin", "Error": msg})
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
@@ -187,7 +175,7 @@ func (s *Server) providerDiscover(w http.ResponseWriter, r *http.Request, sc sco
 	if p.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+p.APIKey)
 	}
-	resp, err := netguard.Client(sc.owner != nil).Do(req) // a user's own provider: guarded addresses are refused
+	resp, err := netguard.Client(false).Do(req) // your own provider: it may be on this machine or network
 	if err != nil {
 		fail("Could not reach the provider: " + err.Error())
 		return
@@ -246,13 +234,13 @@ func (s *Server) providerDiscover(w http.ResponseWriter, r *http.Request, sc sco
 		out = append(out, discoveredModel{Name: m.ID, Kind: store.GuessModelKind(m.ID), Vision: GuessVision(m.ID), Known: known[m.ID]})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	s.renderPartial(w, r, sc.page, "discover", map[string]any{"Provider": p, "Base": sc.base, "Models": out})
+	s.renderPartial(w, r, "admin", "discover", map[string]any{"Provider": p, "Base": "/admin", "Models": out})
 }
 
-// modelsBulk adds the selected discovered models.
-func (s *Server) modelsBulk(w http.ResponseWriter, r *http.Request, sc scope) {
+// adminModelsBulk adds the selected discovered models.
+func (s *Server) adminModelsBulk(w http.ResponseWriter, r *http.Request) {
 	pid := pathID(r, "pid")
-	if !s.st.ProviderOwnedBy(sc.owner, pid) {
+	if _, err := s.st.ProviderByID(pid); err != nil {
 		s.errorPage(w, r, http.StatusNotFound, "Provider not found.")
 		return
 	}
@@ -261,32 +249,20 @@ func (s *Server) modelsBulk(w http.ResponseWriter, r *http.Request, sc scope) {
 	for _, v := range r.Form["vision"] {
 		visionSet[v] = true
 	}
-	n := 0
 	for _, name := range r.Form["names"] {
 		name = strings.TrimSpace(name)
 		if name == "" || len(name) > 200 {
 			continue
 		}
-		if err := s.st.CreateModel(pid, name, 0, 0, 0, visionSet[name]); err == nil {
-			n++
-		}
+		s.st.CreateModel(pid, name, 0, 0, 0, visionSet[name])
 	}
-	if sc.owner == nil {
-		s.audit(r, "model.bulk_add", fmt.Sprintf("provider #%d", pid), fmt.Sprintf("%d models", n))
-	}
-	s.afterProviderChange(w, r, sc)
+	s.afterProviderChange(w, r)
 }
 
-// ---- user settings page ----
+// ---- the Settings page ----
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
-	sc := userScope(r)
-	providers, err := s.st.ListProviders(sc.owner)
-	if err != nil {
-		s.serverError(w, r, err)
-		return
-	}
 	servers, err := s.st.ListMCPServers(u.ID)
 	if err != nil {
 		s.serverError(w, r, err)
@@ -296,39 +272,11 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	used, _ := s.st.UsedTokens(u.ID, q.Period)
 	threads, _ := s.st.ListThreadsForUser(u.ID)
 	s.render(w, r, "settings", map[string]any{
-		"Providers": providers, "Base": sc.base, "MCPServers": servers,
-		"Quota": q, "Used": used, "Threads": threads,
+		"MCPServers": servers,
+		"Quota":      q, "Used": used, "Threads": threads,
 		"PushDevices": s.st.PushSubscriptionCount(u.ID), "Sessions": s.st.SessionCount(u.ID),
 		"PushKinds": s.pushKindViews(u.ID),
 	})
-}
-
-func (s *Server) userProviderCreate(w http.ResponseWriter, r *http.Request) {
-	s.providerCreate(w, r, userScope(r))
-}
-func (s *Server) userProviderDelete(w http.ResponseWriter, r *http.Request) {
-	s.providerAction(w, r, userScope(r), "provider.delete", s.st.DeleteProvider)
-}
-func (s *Server) userProviderToggle(w http.ResponseWriter, r *http.Request) {
-	s.providerAction(w, r, userScope(r), "provider.toggle", s.st.ToggleProvider)
-}
-func (s *Server) userProviderDiscover(w http.ResponseWriter, r *http.Request) {
-	s.providerDiscover(w, r, userScope(r))
-}
-func (s *Server) userModelsBulk(w http.ResponseWriter, r *http.Request) {
-	s.modelsBulk(w, r, userScope(r))
-}
-func (s *Server) userModelCreate(w http.ResponseWriter, r *http.Request) {
-	s.modelCreate(w, r, userScope(r))
-}
-func (s *Server) userModelDelete(w http.ResponseWriter, r *http.Request) {
-	s.modelAction(w, r, userScope(r), "model.delete", s.st.DeleteModel)
-}
-func (s *Server) userModelToggle(w http.ResponseWriter, r *http.Request) {
-	s.modelAction(w, r, userScope(r), "model.toggle", s.st.ToggleModel)
-}
-func (s *Server) userModelVision(w http.ResponseWriter, r *http.Request) {
-	s.modelAction(w, r, userScope(r), "model.vision", s.st.ToggleModelVision)
 }
 
 // ---- MCP servers ----

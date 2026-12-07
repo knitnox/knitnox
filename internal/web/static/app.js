@@ -1,5 +1,5 @@
 // Knitnox front-end.
-//   - htmx handles CRUD forms (settings/admin/panel)
+//   - htmx handles CRUD forms (settings/server/panel)
 //   - this file: markdown + highlighting, sidebar/menus, chat list actions
 //     (rename/pin/archive/delete), composer (images + files, paste, drag &
 //     drop), live chat over SSE, edit / regenerate, tool approvals, paging,
@@ -452,43 +452,6 @@
     if (form && e.detail.successful && e.detail.elt === form) { form.reset(); $("[data-refocus]", form)?.focus(); } // ready for the next one
   });
 
-  // ---------- Plan Book: example tasks fill the box; "Pick a date…" opens the calendar ----------
-  document.addEventListener("click", (e) => {
-    const fill = e.target.closest("[data-plan-fill]"), box = $("#plan-title");
-    if (fill && box) { box.value = fill.dataset.planFill; box.focus(); }
-  });
-  // The add box is one line. Its choices (when, project, note) open once you use it and stay open while you
-  // choose; they close again when you click elsewhere with nothing typed.
-  document.addEventListener("focusin", (e) => e.target.closest?.(".plan-add")?.classList.add("is-open"));
-  document.addEventListener("click", (e) => {
-    const form = $(".plan-add.is-open");
-    if (form && !form.contains(e.target) && !e.target.closest("[data-plan-fill]") && !("keepOpen" in form.dataset) && !$("#plan-title").value.trim()) form.classList.remove("is-open");
-  });
-  // The "Added … / Undo" bar comes back with the list after each change. It goes away by itself after a
-  // few seconds, but waits while the pointer is on it or its button has focus, so Undo stays in reach.
-  function dismissPlanUndo(root) {
-    const dock = root.querySelector?.(".plan-undo-dock") || (root.matches?.(".plan-undo-dock") && root);
-    if (!dock || dock.dataset.timed) return;
-    dock.dataset.timed = "1";
-    let timer;
-    const start = () => { clearTimeout(timer); timer = setTimeout(() => {
-      if (dock.matches(":hover") || dock.contains(document.activeElement)) { start(); return; }
-      dock.classList.add("is-leaving");
-      setTimeout(() => dock.remove(), 250);
-    }, 6000); };
-    dock.addEventListener("pointerenter", () => clearTimeout(timer));
-    dock.addEventListener("pointerleave", start);
-    dock.addEventListener("focusout", (e) => { if (!dock.contains(e.relatedTarget)) start(); });
-    start();
-  }
-  document.addEventListener("htmx:afterSwap", (e) => dismissPlanUndo(e.target));
-  dismissPlanUndo(document);
-  document.addEventListener("change", (e) => {
-    if (!e.target.matches?.("[data-plan-pick]")) return;
-    const date = $(".plan-date", e.target.form);
-    date.focus();
-    try { date.showPicker(); } catch { /* typing the date works too */ }
-  });
   // ---------- a button that opens and closes a part of the page: <button data-toggle="#id"> ----------
   document.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-toggle]");
@@ -617,7 +580,7 @@
     if (e.target.id === "panel-toggle" && panel && !panel.hidden) { closePanel(); e.preventDefault(); }
   });
 
-  // ---------- chat list actions: rename / pin / archive / delete / leave ----------
+  // ---------- chat list actions: rename / pin / archive / delete ----------
   function startRename(id) {
     closeMenus();
     const row = $(`[data-thread-row="${id}"]`);
@@ -672,22 +635,6 @@
     // home: hide the getting-started list for good
     if (t.closest("[data-hide-start]")) { setCookie("kn_start", "off"); $("#start")?.remove(); }
 
-    // agent panel tabs
-    const tabBtn = t.closest("[data-tab-btn]");
-    if (tabBtn && panel) showTab(tabBtn.dataset.tabBtn);
-
-    // "start from an example": fill the form the button sits in
-    const fill = t.closest("[data-fill]");
-    if (fill) {
-      const form = fill.closest("form");
-      for (const [name, value] of Object.entries(JSON.parse(fill.dataset.fill))) {
-        const field = form.elements[name];
-        if (field) field.value = value;
-      }
-      form.elements.name?.focus();
-      flash("Example filled in. Change anything, then create the agent.");
-    }
-
     const copy = t.closest("[data-copy]");
     if (copy && await copyText(copy.dataset.copy)) flash("Link copied");
 
@@ -736,19 +683,11 @@
     const del = t.closest("[data-delete]");
     if (del) {
       closeMenus();
-      if (confirm(`Delete “${del.dataset.name}” for everyone? This cannot be undone.`)) {
+      if (confirm(`Delete “${del.dataset.name}” with its messages, memory, note and tasks? This cannot be undone.`)) {
         const r = await post(del.dataset.delete);
         if (!r.ok) { flash(await errorText(r)); return; }
         const deletedPath = del.dataset.delete.replace(/\/delete$/, "");
         if (location.pathname === deletedPath) location.href = "/"; else location.reload();
-      }
-    }
-    const leave = t.closest("[data-leave]");
-    if (leave) {
-      closeMenus();
-      if (confirm(`Leave “${leave.dataset.name}”?`)) {
-        const r = await post(leave.dataset.leave);
-        if (r.ok) location.href = "/"; else flash(await errorText(r));
       }
     }
   });
@@ -770,7 +709,7 @@
     closeMenus();
   });
 
-  // ---------- search and jump (Ctrl+K): pages, agents, chats, then message search ----------
+  // ---------- search and jump (Ctrl+K): pages, chats, then message search ----------
   const palette = $("#palette"), paletteQ = $("#palette-q"), paletteDeep = $("#palette-deep");
   const RECENT_CHATS = 6; // chats listed before anything is typed
   let lastFocus = null;
@@ -844,123 +783,19 @@
     for (const b of $$(kind === "theme" ? "[data-theme-set]" : "[data-accent-set]")) b.setAttribute("aria-pressed", String(b.dataset[attr] === value));
   }
 
-  // ---------- new agent: the closed "Tools and access" box says in one line what is chosen ----------
-  function sumChosen(box) {
-    const out = $("[data-sum-out]", box);
-    if (!out) return;
-    const chosen = [];
-    for (const el of $$("[data-sum]", box)) {
-      const isSelect = el.tagName === "SELECT";
-      const on = el.type === "checkbox" ? el.checked : isSelect ? el.value !== "none" : el.value.trim() !== "";
-      if (on) chosen.push(el.dataset.sum + (isSelect && el.value === "read" ? " (read only)" : ""));
-    }
-    out.textContent = chosen.length ? chosen.join(" · ") : out.dataset.sumOut;
-  }
-  for (const box of $$("[data-sum-box]")) {
-    sumChosen(box);
-    box.addEventListener("input", () => sumChosen(box));
-    box.addEventListener("change", () => sumChosen(box));
-  }
-  // a mistake sent the form back: open the box that holds the first marked field and put the cursor there
-  const badField = $(".agent-new [aria-invalid=true]");
-  if (badField) {
-    for (let d = badField.closest("details"); d; d = d.parentElement.closest("details")) d.open = true;
-    badField.focus();
-  }
-
-  // ---------- agent forms: the schedule and the daily limit must fit each other ----------
-  // "Every 15 minutes" is 96 runs a day; with a limit of 48 the agent would stop at midday without a word.
-  function paintLimitNotes(root) {
-    for (const note of $$("[data-limit-note]", root || document)) {
-      const form = note.closest("form");
-      const cap = form?.elements.daily_runs, when = form?.elements.schedule_minutes;
-      if (!cap || !when) continue;
-      const minutes = parseInt(when.value, 10) || 0, limit = parseInt(cap.value, 10) || 0;
-      const need = minutes > 0 ? Math.ceil(1440 / minutes) : 0;
-      note.hidden = need <= limit;
-      if (note.hidden) continue;
-      $("[data-limit-text]", note).textContent = `That is ${need} runs a day, but this agent may make at most ${limit} automatic runs a day. It would stop early every day and wait for midnight (UTC).`;
-      const fix = $("[data-limit-fix]", note);
-      fix.textContent = `Allow ${need} a day`;
-      fix.dataset.limitFix = need;
-    }
-  }
-  paintLimitNotes();
-  for (const kind of ["input", "change"]) document.addEventListener(kind, (e) => {
-    if (e.target.name === "schedule_minutes" || e.target.name === "daily_runs") paintLimitNotes(e.target.form);
-  });
-  document.addEventListener("click", (e) => {
-    const fix = e.target.closest("[data-limit-fix]");
-    if (!fix) return;
-    const form = fix.closest("form");
-    form.elements.daily_runs.value = fix.dataset.limitFix;
-    paintLimitNotes(form);
-    flash(`Daily limit set to ${fix.dataset.limitFix} runs. ${form.classList.contains("agent-new") ? "" : "Save to keep it."}`);
-  });
-  document.addEventListener("htmx:afterSwap", (e) => paintLimitNotes(e.target));
-
-  // ---------- sidebar: how many agents work right now, and which need a look ----------
-  // Asked every 15 seconds while the page is in front, and right after an agent is started or paused.
-  const sbAgents = $("#sb-agents[data-pulse]");
-  function countPill(n, kind, title) {
-    const pill = document.createElement("span");
-    pill.className = "sb-count is-" + kind;
-    pill.title = title;
-    if (kind === "busy") { const dot = document.createElement("i"); dot.className = "status-dot is-busy"; pill.append(dot); }
-    pill.append(String(n));
-    return pill;
-  }
-  async function agentsPulse() {
-    if (!sbAgents || document.hidden) return;
-    let p;
-    try {
-      const r = await fetch("/agents/pulse", { headers: { "X-Requested-With": "fetch" } });
-      if (!r.ok || !(r.headers.get("Content-Type") || "").includes("json")) return;
-      p = await r.json();
-    } catch { return; }
-    const pills = [];
-    if (p.trouble) pills.push(countPill(p.trouble, "warn", `${p.trouble} agent${p.trouble === 1 ? " needs" : "s need"} a look`));
-    if (p.working) pills.push(countPill(p.working, "busy", `${p.working} agent${p.working === 1 ? "" : "s"} working now`));
-    sbAgents.replaceChildren(...pills);
-    for (const dot of $$("[data-agent-dot]")) {
-      const a = p.agents[dot.dataset.agentDot];
-      if (a) { dot.className = "status-dot is-" + a.state; dot.title = a.label; }
-    }
-  }
-  if (sbAgents) {
-    setInterval(agentsPulse, 15000);
-    document.addEventListener("visibilitychange", agentsPulse);
-    onReturn(agentsPulse);
-    document.addEventListener("htmx:afterRequest", (e) => {
-      if ((e.detail.pathInfo?.requestPath || "").startsWith("/agents/")) setTimeout(agentsPulse, 1200);
-    });
-  }
-
-  // ---------- agent panel tabs (the open tab survives the panel being re-rendered) ----------
-  function showTab(name) {
-    if (!panel) return;
-    panel.dataset.tab = name;
-    for (const b of $$("[data-tab-btn]", panel)) b.setAttribute("aria-selected", String(b.dataset.tabBtn === name));
-    panel.scrollTop = 0;
-  }
-  document.addEventListener("htmx:afterSwap", (e) => {
-    if (panel && e.target === panel && $(".panel-tabs", panel)) {
-      const keep = panel.scrollTop;
-      showTab(panel.dataset.tab || "tasks");
-      panel.scrollTop = keep;
-    }
-  });
+  // ---------- a chat's panel: "Ring now" answers by closing it, so the wake-up in the chat is seen ----------
+  document.body.addEventListener("close-panel", closePanel);
 
   // in-page links on long pages (Settings): scroll inside the page area, and
   // open the right place when arriving with /settings#tools
   // Goes to the part of a page named after the # in the address, and marks a
-  // post or a task for a moment (a notification opens the page at it).
+  // post for a moment (a notification opens the page at it).
   const jumpTo = (hash) => {
     let el = null;
     try { el = $(hash); } catch { /* not a selector */ }
     if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: el.matches(".feed-post, .plan-task") ? "center" : "start" });
-    if (el.matches(".feed-post, .plan-task")) { el.classList.add("is-target"); setTimeout(() => el.classList.remove("is-target"), 2500); }
+    el.scrollIntoView({ behavior: "smooth", block: el.matches(".feed-post") ? "center" : "start" });
+    if (el.matches(".feed-post")) { el.classList.add("is-target"); setTimeout(() => el.classList.remove("is-target"), 2500); }
   };
   window.addEventListener("hashchange", () => { if (location.hash && $(".page-scroll")) jumpTo(location.hash); });
   document.addEventListener("click", (e) => {
@@ -982,7 +817,7 @@
       helpToc.append(b);
     }
     helpToc.hidden = helpToc.children.length < 2;
-    // Links inside a guide ("see Plan Book") point at a heading the way GitHub names it:
+    // Links inside a guide ("see Alarm") point at a heading the way GitHub names it:
     // lower case, punctuation dropped, spaces as hyphens. Give the headings those names and scroll to them.
     for (const h of $$("h2, h3", helpBody)) {
       if (!h.id) h.id = h.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N} -]/gu, "").replace(/ /g, "-");
@@ -1196,8 +1031,7 @@
         const fd = new FormData();
         fd.append("content", text);
         fd.append("model_id", $("#model-select").value);
-        for (const c of $$("input[name=agent]:checked", homeForm)) fd.append("agent", c.value);
-        // the Tools menu: what stays on, and the groups this chat is connected to
+        // the Tools menu: what stays on
         if ($("input[name=tools_menu]", homeForm)) {
           fd.append("tools_menu", "1");
           for (const c of $$("input[name=tool_on]:checked", homeForm)) fd.append("tool_on", c.value);
@@ -1215,11 +1049,10 @@
     if (toolsCount) homeForm.addEventListener("change", (e) => {
       if (!e.target.matches("input[name=tool_on]")) return;
       e.target.nextElementSibling?.classList.toggle("is-on", e.target.checked);
-      const n = $$("input[name=tool_on]:not([data-group]):not(:checked)", homeForm).length; // groups are extras, not tools switched off
+      const n = $$("input[name=tool_on]:not(:checked)", homeForm).length;
       toolsCount.textContent = `${n} off`; toolsCount.hidden = n === 0;
     });
-    // The Tools menu opens toward the side with more room and never grows past the window: with a quoted
-    // message above it ("Take to my chat") the box sits low, and the list got longer with the groups.
+    // The Tools menu opens toward the side with more room and never grows past the window.
     const toolsPick = $("details.tools-pick", homeForm);
     if (toolsPick) toolsPick.addEventListener("toggle", () => {
       const menu = $(".menu", toolsPick);
@@ -1231,13 +1064,6 @@
       toolsPick.classList.toggle("opens-up", up);
       menu.style.maxHeight = Math.max(180, Math.min(460, (up ? above : below) - 16)) + "px";
     });
-    // agents picked before the first message: show how many are ticked
-    const agentCount = $("[data-agent-count]", homeForm);
-    if (agentCount) homeForm.addEventListener("change", (e) => {
-      if (!e.target.matches("input[name=agent]")) return;
-      const n = $$("input[name=agent]:checked", homeForm).length;
-      agentCount.textContent = n; agentCount.hidden = n === 0;
-    });
     const sel = $("#model-select");
     const syncVision = () => composer.setVision(sel.selectedOptions[0]?.dataset.vision === "true");
     sel.addEventListener("change", syncVision);
@@ -1248,12 +1074,7 @@
         autosize(composer.ta); composer.update(); composer.ta.focus();
       });
     }
-    // "Take to my chat": the box already quotes a message of a group; type after it
-    if (composer.ta.hasAttribute("data-caret-end")) {
-      autosize(composer.ta); composer.update(); composer.ta.focus();
-      composer.ta.setSelectionRange(composer.ta.value.length, composer.ta.value.length);
-      composer.ta.scrollTop = composer.ta.scrollHeight;
-    } else if (!isTouch) composer.ta.focus();
+    if (!isTouch) composer.ta.focus();
   }
 
   // ===================================================== chat view
@@ -1297,14 +1118,6 @@
   }
   jumpToHash();
   window.addEventListener("hashchange", () => { if (location.hash) jumpToHash(); }); // a notification tapped while this chat is open
-
-  // A freshly installed agent opens with its settings panel (/t/ID#setup).
-  if (location.hash === "#setup") {
-    const btn = $("#panel-toggle");
-    history.replaceState(null, "", location.pathname);
-    if (panel) panel.dataset.tab = "setup";
-    if (btn && window.htmx) htmx.ajax("GET", btn.getAttribute("hx-get"), { target: "#panel", swap: "innerHTML" });
-  }
 
   // "summarised" divider after the last message folded into the memory
   function markSummarised(root) {
@@ -1660,8 +1473,34 @@
       case "queue": updateState(ev.data.pending); break;
       case "approval": refresh(); if (document.visibilityState !== "visible") document.title = "● Approval needed · " + document.title.replace(/^● Approval needed · /, ""); break;
       case "messages": case "run": case "compacted": refresh(); break;
+      case "state": refreshState(); break;
     }
-  }, () => refresh());
+  }, () => { refresh(); refreshState(); });
+  // The chat's note, tasks or alarm changed (here, in another tab, or by the AI): draw the small facts at the
+  // top again, the alarm sign in the chat list, and the panel if it is open and nobody is typing in it.
+  let stateTimer = 0;
+  function refreshState() {
+    clearTimeout(stateTimer);
+    stateTimer = setTimeout(async () => {
+      const chips = $("#chat-chips");
+      if (chips) {
+        try {
+          const r = await fetch(`/t/${threadID}/chips`, { headers: { "X-Fetch": "1" } });
+          if (r.ok) {
+            chips.innerHTML = await r.text();
+            window.htmx?.process(chips);
+            const sign = $(`[data-thread-row="${threadID}"] .sb-alarm`), state = $("#alarm-state", chips)?.dataset.alarm || "";
+            if (sign) { sign.dataset.alarm = state; sign.hidden = !state; }
+          }
+        } catch { /* the next change draws it */ }
+      }
+      const typing = panel && panel.contains(document.activeElement) && document.activeElement.matches("input, textarea, select");
+      if (panel && !panel.hidden && !typing && $("#note", panel) && window.htmx) {
+        const keep = panel.scrollTop;
+        htmx.ajax("GET", `/t/${threadID}/panel`, { target: "#panel", swap: "innerHTML" }).then(() => { panel.scrollTop = keep; });
+      }
+    }, 250);
+  }
   function resync() { // reconnecting yields a fresh snapshot
     const now = Date.now();
     if (now - lastResync < 2000) return;

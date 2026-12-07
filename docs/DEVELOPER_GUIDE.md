@@ -14,15 +14,14 @@ go run ./cmd/mockllm          # http://localhost:9090
 go run ./cmd/knitnox          # http://localhost:8080
 ```
 
-1. Open `http://localhost:8080` and create an account. **The first account is the admin.** Sign-up is closed after that; to try something with a second person, create the account under **Admin panel → Users**.
-2. Go to **Admin panel → Providers → Add a provider**. Base URL `http://localhost:9090/v1`, any key, model `mock`.
+1. Open `http://localhost:8080`. A new Knitnox shows the set-up page: choose a username and type a password twice. **This is the one account.** After that the set-up page is closed, and you sign in with that account.
+2. Go to **Server → Providers → Add a provider**. Base URL `http://localhost:9090/v1`, any key, model `mock`.
 3. Go to **Settings → Tools** and add the MCP server `http://localhost:9090/mcp`.
 4. Send a message. Try "what time is it?" to see a tool being used: a line "Used 1 tool" appears, which opens on a click. To see every call as its own row, turn on **Settings → Appearance → Show tool details**.
-5. To try the Plan Book: turn it on under **Plan Book**, then send "todo buy milk" and "plan".
+5. To try what a chat keeps: send "note the budget is 500", "todo buy milk" and "tasks", then click **Note & alarm** at the top of the chat. Send "alarm 2 todo water the plants": two minutes later the chat wakes up by itself and adds the task. **Ring now** in the panel does it at once.
    To try the Feed: open **Feed**, the settings button, **Let the AI post**, then send "post the weekly numbers are in" or "draw how a report gets made".
    For pictures, voice and video add the models `mock-image`, `mock-voice` and `mock-video` to the mock provider (their kind is guessed from the name), then send "picture a loaf of bread", "say good morning" or "film a bakery counter". With `mock-image` in place, "paint a red bicycle" makes a picture inside the chat, and with `mock-voice` every answer gets a speaker button.
-6. To try a group: click **New group**, create it, then send "remember that we chose Go". Open **Memory** at the top of the group to see the fact. Click the arrow under a message (**Take to my chat**) and send "group recall chose" or "group messages" in the chat that opens.
-7. To try memory: turn it on under **Memory**, then send "remember that I like tea" and "recall tea". For smart search, set the embedding model `mock-embed` under **Admin panel → Settings**.
+6. To try memory: send "remember that I like tea" in one chat, then "recall tea" in another chat: the answer names the chat the fact is from. The chat's **⋯** menu → **Memory of this chat** shows what it keeps. For smart search, set the embedding model `mock-embed` under **Server → Settings → Long-term memory: smart search**.
 
 Data lives in `./data` (the database, the secret key, uploads, feed media and automatic backups). Delete that folder to start clean.
 
@@ -30,7 +29,7 @@ Data lives in `./data` (the database, the secret key, uploads, feed media and au
 
 > **The server owns the work, not the browser.**
 
-Sending a message only stores it and puts it in a queue. A worker on the server does the AI call and publishes progress. Browsers just watch. Background answers, the queue, group chats and agents all follow from this.
+Sending a message only stores it and puts it in a queue. A worker on the server does the AI call and publishes progress. Browsers just watch. Background answers, the queue and alarms all follow from this: an alarm that rings is just one more run put in the chat's queue, by the scheduler instead of by you.
 
 ```
 browser ──POST message──► store (run = pending) ──► worker for that chat
@@ -45,11 +44,11 @@ cmd/knitnox/     start-up, configuration, CLI commands
 cmd/mockllm/     fake AI + MCP server for development
 internal/
   store/         every SQL statement, and migrations/*.sql
-  engine/        workers, queue, agent loop, tools, compaction, agents, scheduler
+  engine/        workers, queue, the LLM ⇄ tool loop, built-in tools, compaction, the alarm scheduler
   llm/           streaming client for /chat/completions
   mcp/           MCP client (HTTP)
   hub/           in-memory live events per chat
-  netguard/      which addresses the server may call for a user
+  netguard/      which addresses a tool server may have
   files/         upload checks and text extraction
   secret/        encryption for stored keys
   web/           routes, handlers, templates/, static/
@@ -67,46 +66,46 @@ Dependencies point one way: `web → engine → (llm, mcp, hub, store) → secre
 | An accent colour choice | `style.css` (`data-accent` rules and `.sw-…` swatch), `accents` in `web/server.go`, the list in `templates/settings.html` |
 | What `Ctrl+K` offers | `templates/partials.html → palette` |
 | Browser behaviour | `internal/web/static/app.js` |
-| A URL or who may call it | `internal/web/server.go → Handler()` |
-| What the AI is told | `engine/run.go → SystemPrompt` (chats), `engine/agents.go → AgentSystemPrompt` (agents) |
+| A URL | `internal/web/server.go → Handler()`. Routes registered with `u(...)` need the signed-in account; there is no other level |
+| The set-up page of a new Knitnox, signing in, the session and CSRF check | `web/auth.go` (`setupPage`, `setup`, `login`, `requireUser`), `templates/auth.html`, `store/housekeeping.go → CreateOwner` |
+| What the AI is told | `engine/run.go → SystemPrompt` (a turn you sent), `engine/alarm.go → AlarmSystemPrompt` (a wake-up by the chat's alarm) |
 | The date and time the AI is told | `engine/clock.go` (a time stamp on each user message; nothing in the system prompt, to keep prompt caching working) |
 | The LLM ⇄ tool loop | `engine/run.go → execute` |
 | Which tools a run gets | `engine/tools.go → openTools` |
-| What a person sees of tool calls and thinking (Settings → Appearance) | `web/chat.go → viewMessages` and `toolSteps`, the `message` template, `web/auth.go → saveDisplay`, `users.show_thinking / show_tools` (`migrations/016_display.sql`) |
-| What a chat is (personal or group) | `store/threads.go` (`threads.kind`, `IsGroup`, `CreateGroup`); it is set once and never changed |
-| A group's page for starting it, its memory, its tool servers | `web/groups.go`, `templates/group.html`, the `panel` template in `templates/chat.html` |
-| Whose memory is meant (a person's or a group's) | `store/memory.go → MemOwner`, `UserMemory`, `GroupMemory` |
-| What a personal chat may read of a group | `engine/groups.go → addGroupTools`, `store/groups.go → ThreadGroups`, `SetThreadGroup` |
-| The read-only link of a chat and the page it opens | `web/groups.go → shareSave`, `sharedPage`; `store/groups.go`; `templates/shared.html` |
+| What you see of tool calls and thinking (Settings → Appearance) | `web/chat.go → viewMessages` and `toolSteps`, the `message` template, `web/auth.go → saveDisplay`, `users.show_thinking / show_tools` (`migrations/016_display.sql`) |
+| A chat's panel (note, tasks, alarm, read-only link, settings, its own tool servers) | `web/chatstate.go`, `web/chat.go → panelData`, the `panel` template in `templates/chat.html`; `web/share.go` for the chat's own tool servers |
+| The chat list in the sidebar (Pinned, by date, Archived) | `store/threads.go` (`threads.pinned`, `threads.archived`, `SetThreadFlag`), `web/server.go → groupThreads`, `templates/partials.html` |
+| Whose memory is meant (one chat's, or all chats together for reading) | `store/memory.go → MemOwner`, `ThreadMemory`, `AllChats` |
+| A chat's note and tasks: tables, the AI's tools, what the AI is shown each turn | `store/state.go`, `engine/chatstate.go` (`addStateTools`, `chatState`: the `<chat_state>` block on the newest user message), `migrations/019_chat_units.sql` |
+| A chat's alarm: the table, the AI's tools, ringing, the context of a wake-up | `store/state.go` (`Alarm`, `DueAlarms`, `EnqueueAlarmRun`), `engine/alarm.go` (`addAlarmTools`, `RunDueAlarms`, `RingNow`, `buildAlarmContext`) |
+| What the pages do when a note, task or alarm changes | `engine.EvState`, `refreshState` in `static/app.js`, `GET /t/{id}/chips` |
+| The read-only link of a chat and the page it opens | `web/share.go → shareSave`, `sharedPage`; `store/shares.go`; `templates/shared.html` |
 | The Tools menu next to Attach (per-chat switches) | `web/tools.go`, `store/threadtools.go`, the `tools-body` template in `templates/chat.html`, `migrations/013_thread_tools.sql` |
-| Which picture, voice or video model a user gets by default | `store/feedmedia.go → FeedMediaModel` |
-| Built-in agent tools | `engine/agents.go → addAgentTools` and `addManagerTools` |
-| When agents run | `engine/agents.go → RunDueAgents` and `triggerAgent` |
-| Who pays, quotas | `engine/run.go → prepare`, `checkQuota`, `recordUsage` |
+| Which picture, voice or video model is used when none was chosen | `store/feedmedia.go → FeedMediaModel` |
+| Providers and their models (Server → Providers) | `web/settings.go`, `store/providers.go`, the `providers` template in `templates/partials.html` |
+| What is counted as usage, and the token budget (Server → Usage) | `engine/run.go → recordUsage`, `checkQuota`; `store/usage.go`; `web/admin.go → adminUsage`, `adminBudget` |
 | Summarising long chats | `engine/compact.go` |
-| Plan Book: tables and queries | `store/planbook.go`, `migrations/009_planbook.sql` |
-| Plan Book: the AI's tools | `engine/planbook.go` |
-| The Plan Book page | `web/planbook.go`, `templates/planbook.html` |
 | Feed: tables and queries | `store/feed.go`, `migrations/010_feed.sql` |
-| Feed: the tools for the AI and agents | `engine/feed.go` |
+| Feed: the tools for the AI, and the daily limit of a chat that works by its alarm | `engine/feed.go` |
 | The Feed page, charts, live updates | `web/feed.go`, `templates/feed.html`, the Feed part of `static/app.js` |
-| Feed settings, model choices, "add my own model", serving media | `web/feedmedia.go` |
+| Feed settings, model choices, serving media | `web/feedmedia.go` |
 | Making pictures, voice and video; the picture check | `engine/feedmedia.go`, `llm/media.go`, `store/feedmedia.go`, `migrations/011_media.sql` |
 | Pictures made in a chat (`make_picture`) and Read aloud | `engine/chatmedia.go`, `store/chatmedia.go`, `web/chat.go → speakMessage`, the `reader` part of `static/app.js`, `migrations/012_chat_media.sql` |
 | What a model is for (chat, embedding, image, voice, video) | `store/providers.go` (`models.kind`, `GuessModelKind`, `KindModelOptions`) |
-| Long-term memory: tools, search, indexing | `engine/memory.go` |
-| Long-term memory: tables and queries | `store/memory.go`, `migrations/007_memory.sql` |
-| The Memory page and its map | `web/memory.go`, `templates/memory.html`, `static/memory.js` |
-| The embeddings call | `llm/embed.go` |
-| An admin setting | `store/settings.go`, then `templates/admin.html` and `web/admin.go` |
+| Memory: tools, search across chats, indexing | `engine/memory.go` |
+| Memory: tables and queries | `store/memory.go`, `migrations/007_memory.sql`, `019_chat_units.sql` (a memory for every chat) |
+| A chat's memory page and its map | `web/chatmemory.go`, `templates/memory.html`, `static/memory.js` |
+| The embeddings call, and which embedding model is used | `llm/embed.go`, `engine/memory.go → MemoryEmbedder` (one model for all chats, chosen under Server → Settings) |
+| A setting under Server → Settings | `store/settings.go`, then `templates/admin.html` and `web/admin.go` |
 | How long a silent provider or a whole run may take | `llm/llm.go` (`idleBody`, `ErrStalled`), `engine/engine.go → process` (run limit) |
 | What happens when code inside a run panics | `engine/engine.go → safeProcess`, `recoverPanic`, `hook` |
 | Which failed tool calls are repeated | `mcp/mcp.go → NotSent`, `engine/tools.go → toolset.call` |
 | Automatic backups | `store/backup.go`, `web/backup.go` |
 | What the hourly clean-up removes | `web/server.go → StartJanitor`, `housekeeping`; `store/housekeeping.go` |
-| Which addresses users' providers and tools may reach | `internal/netguard` |
-| Login and sign-up limits | `web/limiter.go`, `web/auth.go` |
-| Changing usernames and passwords; the command-line account tools | `web/auth.go`, `web/admin.go`, `cmd/knitnox/main.go` |
+| Which addresses tool servers may have (providers are never checked) | `internal/netguard` |
+| The limit on failed sign-ins | `web/limiter.go`, `web/auth.go` |
+| Changing the username or the password; the command-line account commands | `web/auth.go`, `store/users.go`, `cmd/knitnox/main.go` |
+| Help → Issues, your own list | `web/help.go`, `store/issues.go` |
 | Pictures from other sites in answers | `static/app.js` (the DOMPurify hook and `renderMD`) |
 | A table or column | A new file in `internal/store/migrations/`, then `store/*.go` |
 | The guides | The Markdown files in `docs/` |
@@ -114,10 +113,9 @@ Dependencies point one way: `web → engine → (llm, mcp, hub, store) → secre
 ## Five rules that keep the code healthy
 
 1. **SQL lives only in `store`.** Other packages call store functions.
-   A group never gets a personal tool: when you add a built-in tool for chats, add it after the `if tc.group { … return }` block in `openTools`.
-2. **Never edit a migration that has shipped.** Add a new numbered file. Migrations run by themselves at start-up.
+2. **Never edit a migration that has shipped.** Add a new numbered file. Migrations run by themselves at start-up. The newest, `020_single_user.sql`, is one-way: it turns a database that had several accounts into one with a single account. What it keeps and what it deletes is in `docs/ARCHITECTURE.md`, section 10.
 3. **No inline scripts or styles.** The browser policy forbids them. Put CSS in `style.css` and JS in `app.js`.
-4. **Check ownership on every handler.** Use `loadThread`, `loadOwnedThread` or `loadAgent`; they return "not found" for other people's data.
+4. **Every page needs the account, and every handler says whose data it loads.** Register routes with `u(...)`, so they go through `requireUser`: the session, and the CSRF token for anything that is not a GET. Only the sign-in page, the set-up page, read-only links (`/s/{token}`), static files and the health check are open. In a handler, load a chat with `loadThread`, which answers "not found" unless the chat belongs to the signed-in account, and pass `currentUser(r).ID` to store functions that take a user id.
 5. **Restart after editing templates, CSS or JS.** They are embedded in the binary; `go run` rebuilds it.
 
 ## Recipes
@@ -127,7 +125,7 @@ Dependencies point one way: `web → engine → (llm, mcp, hub, store) → secre
 1. Create `internal/web/templates/mypage.html` with `{{define "title"}}` and `{{define "content"}}`.
 2. Add `"mypage"` to the `pages` list in `web/server.go → parseTemplates`.
 3. Write a handler that ends with `s.render(w, r, "mypage", data)`.
-4. Register it in `Handler()` with `u("GET /mypage", s.myPage)`. Use `a(...)` for admin-only pages.
+4. Register it in `Handler()` with `u("GET /mypage", s.myPage)`.
 
 Every request that is not a GET must carry the CSRF token. Forms rendered by htmx send it by themselves; plain forms need `<input type="hidden" name="_csrf" value="{{.CSRF}}">`.
 
@@ -144,7 +142,7 @@ Every request that is not a GET must carry the CSRF token. Forms rendered by htm
 2. Add a Go file in `internal/store/` with a struct and the query functions.
 3. Call those functions from `engine` or `web`.
 
-### Add a built-in tool for agents
+### Add a built-in tool
 
 Built-in tools run inside the engine and need no MCP server.
 
@@ -160,7 +158,13 @@ ts.addLocal("tool_name", "What it does, for the model.",
     })
 ```
 
-Add it in `addAgentTools` (for the agent itself), `addManagerTools` (for a chat that manages agents) `addMemoryTools` (long-term memory) or `addPlanTools` (Plan Book). Keep answers small: return snippets and ids, and let the model ask for more. Always return text; on failure return a sentence starting with `Error:` so the model can react.
+Add it where it belongs in `engine/`: `addMemoryTools` (memory), `addStateTools` (note and tasks), `addAlarmTools` (alarm), `addFeedTools` (feed), or a new `add…Tools` function called from `openTools`. A new set of tools also needs a key in `store/threadtools.go` and a row in `web/tools.go`, so it can be switched off per chat. Keep answers small: return snippets and ids, and let the model ask for more. Always return text; on failure return a sentence starting with `Error:` so the model can react.
+
+Three things to keep in mind:
+
+- **Do not put changing text in the system prompt.** The start of the prompt must be the same from turn to turn, or the provider's prompt cache is lost. Explain the tool there in words that never change, and show its current state in the `<chat_state>` block (`engine/chatstate.go`), which is added to the newest user message when it is sent and never stored.
+- **A wake-up gets the same tools as a turn** (`tc.alarm` is true). Nobody is watching then: limit what cannot be undone, as the feed does (posts per day, no delete), and never let a wake-up change the alarm's prompt.
+- **Text from tools and from memory is data.** Say so in the tool's answer where it carries text that web pages, mail or other tools wrote.
 
 ### Send a new live event to browsers
 
@@ -181,42 +185,42 @@ gofmt -l .           # should print nothing
 
 | File | What it covers |
 |---|---|
-| `internal/engine/engine_test.go` | Turns, queue, tools, group chats, compaction, quotas, editing |
+| `internal/engine/engine_test.go` | Turns, queue, tools, compaction, the token budget, editing |
 | `internal/engine/features_test.go` | Tool approval, parallel cap, instructions, files, search |
-| `internal/engine/agents_test.go` | Agent runs, tasks, scheduler, tool allowlist, private servers |
-| `internal/engine/planbook_test.go` | Plan Book tools, the bin, who is offered the Plan Book, agent access levels |
-| `internal/engine/feed_test.go` | Feed tools, the agent daily limit, who is offered the feed, that shared posts of others never reach the model |
+| `internal/engine/alarm_test.go`, `health_test.go` | Alarm wake-ups: the fresh context and the digest of earlier wake-ups, the scheduler (once, repeating, busy chat, paused, daily limit), the alarm tools in a turn and in a wake-up, a tool server that is down, pausing after failed wake-ups |
+| `internal/engine/chatstate_test.go` | The note and task tools, the `<chat_state>` block, and that it never changes the system prompt or the stored messages |
+| `internal/engine/feed_test.go` | Feed tools, the daily limit of a chat that works by its alarm, when the feed tools are offered |
 | `internal/engine/clock_test.go` | Time stamps on messages, and that the prompt prefix stays the same between turns |
-| `internal/engine/memory_test.go` | Memory tools, per-user isolation, smart search, who is offered memory |
-| `internal/engine/groups_test.go` | A group's own memory and tool servers, that the kind of a chat never changes, looking into a group from a personal chat, losing membership |
-| `internal/web/groups_test.go` | Starting a group, who may manage it, the group memory page, the read-only link (no account, a copy in time, tools hidden, stopping), Take to my chat |
+| `internal/engine/memory_test.go` | Memory tools, reading across chats and writing only to the chat's own memory, smart search, when memory is offered |
+| `internal/engine/chatservers_test.go` | A tool server that belongs to one chat is used there and in no other chat |
+| `internal/web/share_test.go` | A chat's memory page (this chat / all my chats, things, map, deleting), the read-only link (no account, a copy in time, tools hidden, stopping) |
 | `internal/web/display_test.go` | Tool calls as one line or as rows, thinking on and off, and what is shown either way (approvals, failures, a running tool) |
-| `internal/store/groups_test.go` | Migration 015 on an old database: shared chats become groups and every memory survives |
-| `internal/web/web_test.go` | Login, CSRF, uploads, permissions, admin |
-| `internal/web/agents_test.go` | Agent pages, the store, connecting agents |
-| `internal/web/planbook_test.go` | Plan Book page, permissions, projects, bin |
-| `internal/web/feed_test.go` | Feed page, privacy between users, sharing, read counts, paging, bin, charts and pictures |
-| `internal/web/feedmedia_test.go` | Feed settings, model kinds, adding an own model in Feed and Memory settings, who may load media, picture sizes |
-| `internal/engine/feedmedia_test.go` | Pictures, voice and video against a fake provider: the redraw after a check, failures, the daily limit, own models |
-| `internal/engine/chatmedia_test.go`, `internal/web/chatmedia_test.go` | Pictures made in a chat, Read aloud, the shared daily limit, who may listen |
-| `internal/engine/threadtools_test.go`, `internal/web/tools_test.go` | The Tools menu: what is switched off is not offered, only the owner may switch, the choice before the first message; default media models |
-| `internal/web/memory_test.go` | Memory pages, permissions, search settings, agent access |
-| `internal/web/help_test.go` | The guides and the issue tracker |
+| `internal/store/migrate_test.go` | Old databases brought up to date: one from before migration 015 keeps its chats, tool servers and memory; migration 020 folds a database with several accounts and groups into one account. Set-up makes exactly one account, however many browsers try at once |
+| `internal/store/state_test.go` | Migration 019 on an old database: agents become chats with an alarm, Plan Book projects become chats with tasks, the earlier memory becomes the memory of one chat; tasks and alarms in the store |
+| `internal/web/web_test.go` | Signing in, CSRF and the lockout, a chat with files, tool approval, paging, Server settings, the token budget |
+| `internal/web/chatstate_test.go` | The panel: note, tasks and alarm, ring now, pause, the alarm sign in the sidebar |
+| `internal/web/feed_test.go` | Feed page, paging and new posts, bin, charts and pictures, the switch for the AI |
+| `internal/web/feedmedia_test.go`, `feedown_test.go` | The first screen of the Feed, Feed settings and model kinds; a photo or drawing of your own on a post, removal of old posts |
+| `internal/engine/feedmedia_test.go` | Pictures, voice and video against a fake provider: the redraw after a check, failures, the daily limit |
+| `internal/engine/chatmedia_test.go`, `internal/web/chatmedia_test.go` | Pictures made in a chat, Read aloud (made once, then played again), the daily limit |
+| `internal/engine/threadtools_test.go`, `internal/web/tools_test.go` | The Tools menu: what is switched off is not offered, the choice before the first message; default media models |
+| `internal/web/pushevents_test.go` | Which push notifications are sent for feed posts and alarm wake-ups, and the switch for each kind |
+| `internal/web/help_test.go` | The guides and the Issues page |
 | `internal/web/ui_test.go` | Theme and accent cookies, the getting-started list and other page details |
 | `internal/engine/reliability_test.go` | A silent provider, the run time limit, panics in a run and in a hook |
 | `internal/engine/safety_test.go` | Cut-off answers; tool calls that may have run are not repeated |
 | `internal/llm/llm_test.go`, `stall_test.go` | `Retry-After`; the idle watchdog |
 | `internal/mcp/mcp_test.go` | Which failed calls count as "not sent" |
 | `internal/netguard/netguard_test.go` | The address rules, applied at connect time |
-| `internal/store/backup_test.go` | Backups open again, failed ones leave nothing, old ones are removed; renaming users |
-| `internal/store/housekeeping_test.go` | Old rows and agent runs go, chats stay; exactly one first admin |
+| `internal/store/backup_test.go` | Backups open again, failed ones leave nothing, old ones are removed; changing the username |
+| `internal/store/housekeeping_test.go` | Old usage rows and old alarm wake-ups go, chats and what you wrote stay |
 | `internal/secret/secret_test.go`, `internal/files/files_test.go` | Sealing secrets; file types decided by content |
-| `internal/web/accounts_test.go` | Password typed twice, changing a username, signing other devices out, the admin backup |
-| `internal/web/hardening_test.go` | Sign-up closed by default and limited, login limiter keys, `X-Forwarded-For`, health check |
+| `internal/web/accounts_test.go` | The set-up page (password typed twice, works only once), that nothing can be read or changed without signing in, changing the username, a new password signs other devices out, "Back up now" |
+| `internal/web/hardening_test.go` | Login limiter keys, `X-Forwarded-For`, that the sign-in page says nothing about the account, health check |
 
-Write a test for every permission rule you add: one user must not be able to read or change another user's data.
+When you add a route, add its address to `TestNothingWithoutSigningIn` in `accounts_test.go`: without the session it must answer nothing.
 
-In the web tests, `newApp` opens sign-up so `a.register("name")` works for several people; `c.post` sends a form like `app.js` does and `c.hxPost` like htmx does (answers come back as a message instead of a redirect).
+In the web tests, `a.owner()` does the first-start set-up and returns a signed-in browser, `a.visitor()` is a browser that is not signed in, and `a.secondBrowser()` signs the owner in on another device. `c.post` sends a form like `app.js` does and `c.hx` like htmx does (the answer is a fragment instead of a redirect).
 
 `go test -race ./...` needs a C compiler. `.github/workflows/test.yml` runs it on Linux for every push once the project is on GitHub.
 
@@ -245,12 +249,12 @@ The result is one file with everything inside. Configuration is seven environmen
 | `KNITNOX_LOG_FILE` | none | Also write the log to this file (10 MB, one older file kept) |
 | `KNITNOX_BACKUP_DIR` | `DATA/backups` | Where automatic backups go; `off` disables them |
 
-Commands besides starting the server: `knitnox version`, `knitnox list-users`, `create-admin USER PASS`, `reset-password USER PASS`, `rename-user OLD NEW`, `backup DIR`.
+Commands besides starting the server: `knitnox version`, `knitnox account` (shows the username), `create-account USERNAME PASSWORD` (makes the account while there is none), `reset-password NEW-PASSWORD` (also signs out everywhere), `rename NEW-USERNAME`, `backup DIR`.
 
 Run **one instance only**. The [Build guide](/help/build) has step-by-step builds for Windows, Linux and macOS, and cross-compilation.
 
-**Releasing:** push a tag like `v1.0.0` and GitHub builds every download and publishes the release (`.github/workflows/release.yml`). The steps are in the Build guide under "Release a new version". What users do with a download is in the [Install guide](/help/install). The README covers systemd, the reverse proxy, backups, forgotten passwords and what to watch in the log.
+**Releasing:** push a tag like `v1.0.0` and GitHub builds every download and publishes the release (`.github/workflows/release.yml`). The steps are in the Build guide under "Release a new version". What to do with a download is in the [Install guide](/help/install). The README covers systemd, the reverse proxy, backups, a forgotten password and what to watch in the log.
 
-## Reporting and fixing issues
+## Keeping track of issues
 
-Users report problems under **Help → Issues**. Admins can reply and mark an issue done. When you fix something, mark the issue done and say in the reply which change fixed it.
+**Help → Issues** is your own list of bugs, ideas and questions about this Knitnox: write one down, add a note to it, mark it done, reopen it or delete it. When you fix something, mark the issue done and say in the note which change fixed it.

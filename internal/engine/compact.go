@@ -61,9 +61,6 @@ func (e *Engine) maybeCompact(ctx context.Context, tc *turnCtx) error {
 		who := "Assistant"
 		if m.Role == "user" {
 			who = "User"
-			if m.AuthorName != "" {
-				who = m.AuthorName
-			}
 		}
 		c := m.Content
 		if c == "" {
@@ -78,7 +75,7 @@ func (e *Engine) maybeCompact(ctx context.Context, tc *turnCtx) error {
 	model, provider := tc.model, tc.provider
 	if st.CompactionModelID > 0 {
 		if m, err := e.st.ModelByID(st.CompactionModelID); err == nil && m.Enabled {
-			if p, err := e.st.ProviderByID(m.ProviderID); err == nil && p.Enabled && p.IsGlobal() {
+			if p, err := e.st.ProviderByID(m.ProviderID); err == nil && p.Enabled {
 				model, provider = m, p
 			}
 		}
@@ -97,7 +94,7 @@ func (e *Engine) maybeCompact(ctx context.Context, tc *turnCtx) error {
 
 	var res *llm.Result
 	for attempt := 0; ; attempt++ {
-		res, err = llm.Complete(cctx, llm.Request{BaseURL: provider.BaseURL, APIKey: provider.APIKey, Model: model.Name, Messages: msgs, IdleTimeout: idleTimeout(st), UserURL: !provider.IsGlobal()})
+		res, err = llm.Complete(cctx, llm.Request{BaseURL: provider.BaseURL, APIKey: provider.APIKey, Model: model.Name, Messages: msgs, IdleTimeout: idleTimeout(st)})
 		if err == nil || attempt >= st.LLMMaxRetries || !llm.IsRetryable(err) {
 			break
 		}

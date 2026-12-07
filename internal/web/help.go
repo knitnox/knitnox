@@ -50,22 +50,13 @@ func (s *Server) helpPage(w http.ResponseWriter, r *http.Request) {
 	s.errorPage(w, r, http.StatusNotFound, "That guide does not exist.")
 }
 
-// issueView adds what the current user may do with an issue.
-type issueView struct {
-	store.Issue
-	CanChange bool // author or admin: close, reopen, delete
-}
-
 func (s *Server) issuesPage(w http.ResponseWriter, r *http.Request) {
-	u := currentUser(r)
 	show := r.URL.Query().Get("show")
 	var list []store.Issue
 	var err error
 	switch show {
 	case "done":
 		list, err = s.st.ListIssues(store.IssueDone, 0)
-	case "mine":
-		list, err = s.st.ListIssues("", u.ID)
 	default:
 		show = "open"
 		list, err = s.st.ListIssues(store.IssueOpen, 0)
@@ -74,12 +65,8 @@ func (s *Server) issuesPage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	views := make([]issueView, 0, len(list))
-	for _, i := range list {
-		views = append(views, issueView{Issue: i, CanChange: i.UserID == u.ID || u.IsAdmin()})
-	}
 	open, done := s.st.IssueCounts()
-	s.render(w, r, "help", map[string]any{"Tab": "issues", "Docs": helpDocs, "Issues": views, "Show": show,
+	s.render(w, r, "help", map[string]any{"Tab": "issues", "Docs": helpDocs, "Issues": list, "Show": show,
 		"OpenIssues": open, "DoneIssues": done})
 }
 
@@ -101,7 +88,7 @@ func (s *Server) issueCreate(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/issues", http.StatusSeeOther)
 }
 
-// issueAction handles: done | reopen | delete (author or admin), reply (admin only).
+// issueAction handles: done | reopen | delete | reply.
 func (s *Server) issueAction(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	issue, err := s.st.IssueByID(pathID(r, "iid"))
@@ -109,13 +96,7 @@ func (s *Server) issueAction(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, r, http.StatusNotFound, "That issue no longer exists.")
 		return
 	}
-	mine := issue.UserID == u.ID
-	action := r.FormValue("action")
-	if (action == "reply" && !u.IsAdmin()) || (action != "reply" && !mine && !u.IsAdmin()) {
-		s.errorPage(w, r, http.StatusForbidden, "Only the person who reported this or an admin can do that.")
-		return
-	}
-	switch action {
+	switch r.FormValue("action") {
 	case "done":
 		err = s.st.SetIssueStatus(issue.ID, store.IssueDone)
 	case "reopen":
@@ -125,9 +106,7 @@ func (s *Server) issueAction(w http.ResponseWriter, r *http.Request) {
 			err = s.st.SetIssueStatus(issue.ID, store.IssueDone)
 		}
 	case "delete":
-		if err = s.st.DeleteIssue(issue.ID); err == nil && !mine {
-			s.audit(r, "issue.delete", issue.Title, "by "+issue.AuthorName)
-		}
+		err = s.st.DeleteIssue(issue.ID)
 	default:
 		s.errorPage(w, r, http.StatusBadRequest, "Unknown action.")
 		return
